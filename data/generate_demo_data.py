@@ -30,27 +30,27 @@ WAREHOUSES = [
 
 CATEGORIES = {
     "Beverages & Juices": ["Mango Juice 1L", "Orange Juice 1L", "Cola 330ml Can", "Sparkling Water 600ml",
-                            "Guava Nectar 1L", "Instant Coffee 100g", "Black Tea 250g Bags", "Bottled Water 1.5L"],
+                            "Guava Nectar 1L", "Instant Coffee 100g", "Black Tea 250g Bags", "Bottled Water 1.5L", "Lemon Mint Drink 1L", "Mango Nectar 250ml"],
     "Dry Grocery & Staples": ["White Rice 5kg", "Pasta Penne 500g", "Sunflower Oil 1.8L", "Sugar 1kg",
-                              "Lentils 1kg", "Flour 2kg", "Table Salt 700g", "Tomato Paste 400g"],
+                              "Lentils 1kg", "Flour 2kg", "Table Salt 700g", "Tomato Paste 400g", "White Beans 1kg", "Couscous 500g"],
     "Dairy & Chilled": ["Full Cream Milk 1L", "Natural Yoghurt 400g", "White Cheese 500g", "Butter 250g",
-                        "Cream 170g", "Labneh 400g", "Halloumi 250g", "Chocolate Milk 200ml"],
+                        "Cream 170g", "Labneh 400g", "Halloumi 250g", "Chocolate Milk 200ml", "Plain Yoghurt 1kg", "Cheddar Slices 200g"],
     "Bakery & Fresh": ["Baladi Bread Pack", "Toast White 600g", "Croissant 4pc", "Whole Wheat Bread 500g",
-                       "Biscuit Tea 200g", "Wafer Chocolate 40g", "Cake Slice 90g", "Rusk 250g"],
+                       "Biscuit Tea 200g", "Wafer Chocolate 40g", "Cake Slice 90g", "Rusk 250g", "Brown Bread 400g", "Muffin Chocolate 80g"],
     "Snacks & Confectionery": ["Potato Chips Salt 90g", "Roasted Peanuts 200g", "Chocolate Bar 60g",
                                "Chewing Gum 10pc", "Caramel Candy 150g", "Salted Crackers 200g",
-                               "Date Bar 35g", "Popcorn Microwave 90g"],
+                               "Date Bar 35g", "Popcorn Microwave 90g", "Corn Puffs 120g", "Marshmallow 100g"],
     "Household & Cleaning": ["Dish Soap 750ml", "Laundry Powder 3kg", "Bleach 1L", "Glass Cleaner 500ml",
-                             "Floor Cleaner 1.5L", "Sponge Pack 3pc", "Garbage Bags 30L", "Fabric Softener 1L"],
+                             "Floor Cleaner 1.5L", "Sponge Pack 3pc", "Garbage Bags 30L", "Fabric Softener 1L", "Toilet Cleaner 750ml", "Air Freshener 300ml"],
     "Personal Care": ["Shampoo 400ml", "Bath Soap 120g", "Toothpaste 100ml", "Deodorant 150ml",
-                      "Hand Wash 500ml", "Face Tissue 150 Sheets", "Razor Pack 3pc", "Body Lotion 250ml"],
+                      "Hand Wash 500ml", "Face Tissue 150 Sheets", "Razor Pack 3pc", "Body Lotion 250ml", "Shower Gel 500ml", "Hair Oil 100ml"],
     "Pharma & OTC Health": ["Paracetamol 24 Tablets", "Vitamin C 30 Tablets", "Antiseptic Solution 250ml",
                             "Cotton Wool 100g", "Adhesive Plaster Pack", "ORS Sachet 20pc",
-                            "Thermometer Digital", "Face Mask 10pc"],
+                            "Thermometer Digital", "Face Mask 10pc", "Cough Syrup 120ml", "Eye Drops 10ml"],
     "Frozen Foods": ["Frozen Peas 400g", "Frozen Chicken 900g", "Frozen Beef Burger 4pc", "Ice Cream Vanilla 1L",
-                     "Frozen Fries 750g", "Frozen Molokhia 400g", "Frozen Fish Fillet 500g", "Frozen Pastry 10pc"],
+                     "Frozen Fries 750g", "Frozen Molokhia 400g", "Frozen Fish Fillet 500g", "Frozen Pastry 10pc", "Frozen Spinach 400g", "Ice Cream Chocolate 1L"],
     "Baby & Infant": ["Baby Diapers M 30pc", "Baby Wipes 72pc", "Infant Formula 400g", "Baby Shampoo 200ml",
-                      "Baby Cereal 250g", "Feeding Bottle 250ml", "Baby Oil 200ml", "Teething Gel 15g"],
+                      "Baby Cereal 250g", "Feeding Bottle 250ml", "Baby Oil 200ml", "Teething Gel 15g", "Baby Lotion 200ml", "Baby Powder 200g"],
 }
 
 SUPPLIERS = ["Delta Distribution Co.", "Nile Trading Group", "Cairo Wholesale Partners",
@@ -61,12 +61,12 @@ products = []          # (sku, name, category, unit_cost, lead_time, supplier)
 sku_no = 0
 for category, names in CATEGORIES.items():
     for name in names:
-        for variant in range(1, 8):          # 10 categories x 8 names x 7-8 variants = 600
+        for variant in range(1, 7):          # 10 categories x 10 names x 6 variants = 600
             if sku_no >= 600:
                 break
             sku_no += 1
             sku = f"SKU{sku_no:04d}"
-            display = name if variant == 1 else f"{name} {['Classic','Family','Value','Premium','Mini','Max','Select'][variant-2]}"
+            display = name if variant == 1 else f"{name} {['Classic','Family','Value','Premium','Mini'][variant-2]}"
             cost = round(rng.uniform(6, 480), 2)
             lead = rng.choice([2, 3, 4, 5, 7, 7, 10, 14, 21])
             products.append((sku, display, category, cost, lead, rng.choice(SUPPLIERS)))
@@ -74,10 +74,8 @@ for category, names in CATEGORIES.items():
             break
     if sku_no >= 600:
         break
-while len(products) < 600:                    # top up if the loops fell short
-    sku_no = len(products) + 1
-    products.append((f"SKU{sku_no:04d}", f"General Item {sku_no}", "Dry Grocery & Staples",
-                     round(rng.uniform(6, 480), 2), rng.choice([3, 5, 7, 10, 14]), rng.choice(SUPPLIERS)))
+if len(products) != 600:
+    raise SystemExit(f"expected 600 named products, built {len(products)}")
 
 AS_OF = date(2026, 9, 30)
 START = date(2026, 7, 1)
@@ -102,6 +100,13 @@ for code, p in pairs:
     if policy == "slow":
         slow_pairs.add((code, p[0]))
 
+# A slow pair is either dead stock (no sales at all in the window) or a sporadic seller: a handful
+# of small invoices spread across the 92 days. Both belong in the slow-moving report; only the first
+# is the "no sale" case.
+slow_sorted = sorted(slow_pairs)
+dead_pairs = {pair for pair in slow_sorted if rng.random() < 0.35}
+sparse_pairs = [pair for pair in slow_sorted if pair not in dead_pairs]
+
 # ---- sales: only for pairs that exist in stock and are not slow movers, 92 days ----
 codes = [w[0] for w in WAREHOUSES]
 by_code = {c: [p for p in pairs if p[0] == c and (p[0], p[1][0]) not in slow_pairs] for c in codes}
@@ -122,6 +127,16 @@ for day_offset in range(DAYS):
                 gross = qty * p[3]
                 discount = rng.choice([0, 0, 0, 0.02, 0.05, 0.10])
                 rows.append([d.isoformat(), c, p[0], qty, f"{gross * (1 - discount):.2f}", document, line_no])
+
+# the sporadic sellers: 1-4 small lines each, on random days
+by_sku = {p[0]: p for p in products}
+for code, sku in sparse_pairs:
+    p = by_sku[sku]
+    for _ in range(rng.randint(1, 4)):
+        d = START + timedelta(days=rng.randrange(DAYS))
+        qty = rng.randint(1, 4)
+        doc_no += 1
+        rows.append([d.isoformat(), code, sku, qty, f"{qty * p[3]:.2f}", f"INV-{doc_no:06d}", 1])
 
 rows.sort(key=lambda r: (r[0], r[5], r[6]))
 
