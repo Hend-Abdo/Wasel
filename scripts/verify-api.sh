@@ -130,6 +130,20 @@ if [ -n "${SUP:-}" ] && [ -n "${SUPTOKEN:-}" ]; then
   check "a sales supervisor cannot issue a code" 403 "$(code -X POST "$BASE/api/auth/users/$SUPID/reset-code" -H "$SUPAUTH")"
 fi
 
+
+echo "== team management =="
+NEWMAIL="member-$STAMP@wasel.local"
+check "the owner can add a member" 200 "$(code -X POST "$BASE/api/auth/users" -H "$AUTH" -H 'Content-Type: application/json' -d "{\"email\":\"$NEWMAIL\",\"displayName\":\"Team Test\",\"password\":\"MemberPass!2026\",\"role\":\"SalesSupervisor\"}")"
+NEWID=$(jqv .userId)
+check "the new member can sign in" 200 "$(code -X POST "$BASE/api/auth/login" -H 'Content-Type: application/json' -d "{\"email\":\"$NEWMAIL\",\"password\":\"MemberPass!2026\"}")"
+check "the same email cannot be added twice" 409 "$(code -X POST "$BASE/api/auth/users" -H "$AUTH" -H 'Content-Type: application/json' -d "{\"email\":\"$NEWMAIL\",\"displayName\":\"Team Test\",\"password\":\"MemberPass!2026\",\"role\":\"SalesSupervisor\"}")"
+check "a sales supervisor cannot list members" 403 "$(code "$BASE/api/auth/users" -H "$SUPAUTH")"
+check "a sales supervisor cannot add a member" 403 "$(code -X POST "$BASE/api/auth/users" -H "$SUPAUTH" -H 'Content-Type: application/json' -d "{\"email\":\"nope-$STAMP@wasel.local\",\"displayName\":\"No\",\"password\":\"MemberPass!2026\",\"role\":\"Owner\"}")"
+check "the owner can deactivate a member" 200 "$(code -X POST "$BASE/api/auth/users/$NEWID/deactivate" -H "$AUTH")"
+check "a deactivated member cannot sign in" 403 "$(code -X POST "$BASE/api/auth/login" -H 'Content-Type: application/json' -d "{\"email\":\"$NEWMAIL\",\"password\":\"MemberPass!2026\"}")"
+check "the owner can reactivate a member" 200 "$(code -X POST "$BASE/api/auth/users/$NEWID/activate" -H "$AUTH")"
+check "the reactivated member can sign in" 200 "$(code -X POST "$BASE/api/auth/login" -H 'Content-Type: application/json' -d "{\"email\":\"$NEWMAIL\",\"password\":\"MemberPass!2026\"}")"
+
 echo "== tenant isolation =="
 OTHER="tenant$STAMP@other.example"
 code -X POST "$BASE/api/auth/register" -H 'Content-Type: application/json' \
