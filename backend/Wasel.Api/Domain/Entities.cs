@@ -284,3 +284,22 @@ public class AuditLog
     public string? DetailsJson { get; set; }
     public string? IpAddress { get; set; }
 }
+
+/// <summary>
+/// A one-time password reset code issued by an owner. Only the hash of the code is stored, it expires,
+/// it is single-use, and a wrong guess counts against it, so a leaked database cannot be turned into a
+/// password reset. No email is sent: the owner passes the code on themselves.
+/// </summary>
+public class PasswordReset
+{
+    public long PasswordResetId { get; set; }
+    public int UserId { get; set; }
+    public string CodeHash { get; set; } = string.Empty;
+    public DateTime ExpiresAt { get; set; }
+    public int IssuedByUserId { get; set; }
+    public DateTime CreatedAt { get; set; }
+    public DateTime? UsedAt { get; set; }
+    public short FailedAttempts { get; set; }
+
+    public AppUser? User { get; set; }
+}
