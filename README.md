@@ -103,22 +103,26 @@ The endpoints, all read-only and all calculated from the database:
 | `GET /api/stock-health?asOf=2026-09-30&days=92` | Per warehouse: units on hand, stock value, how many products sit below their minimum, how many had no sale, days of cover. |
 | `GET /api/stockout-risk?asOf=2026-09-30&days=92&take=50` | Product/warehouse pairs that run out before a replacement can arrive, banded out/critical/high/medium/ok. |
 | `GET /api/replenishment?asOf=2026-09-30&days=92&targetCoverDays=30&take=50` | What to order, how much, and what it costs, with an urgent/soon/plan priority. |
-| `GET /api/assistant/tools` | The three tools the assistant can call, and their parameters. |
-| `POST /api/assistant/ask` | Body `{"question": "..."}`. Answers from one of the three tools; every figure in the answer comes from the database. |
+| `GET /api/slow-moving?asOf=2026-09-30&days=92&slowCoverDays=180&take=50` | Stock that is not selling: pairs with no sale in the window, or more than `slowCoverDays` of cover, with the capital tied up in them and the date each last sold. |
+| `GET /api/excess-stock?asOf=2026-09-30&days=92&targetCoverDays=90&take=50` | Units held above `targetCoverDays` of cover, valued at cost. Pairs that sold nothing are left out; they are the slow-moving report's business. |
+| `GET /api/assistant/tools` | The five tools the assistant can call, and their parameters. |
+| `POST /api/assistant/ask` | Body `{"question": "..."}`. Answers from one of the five tools; every figure in the answer comes from the database. |
 | `POST /api/imports/preview?type=stock` | Upload a CSV as `multipart/form-data` (field `file`). Validates it with the same rules as the loader, then rolls back, so nothing is written. `type=sales` for a sales file. |
 | `POST /api/imports?type=stock` | Upload and commit the same file. A file with any error row is validated but never committed. |
 | `GET /api/stock-health/export?asOf=2026-09-30&days=92` | The same stock health table as a CSV, with a totals row, for a review file. |
 | `GET /api/replenishment/export?asOf=2026-09-30&days=92&targetCoverDays=30&priority=urgent` | The replenishment list as a CSV a buyer can check and approve. The file starts with the parameters it was produced with, so it can be audited later. |
 
+Every report takes `asOf`; leave it out and the API uses the newest stock snapshot in the database, not today's date, so a fresh install returns the demo period's numbers rather than an empty report.
+
 ### The assistant
 
-`POST /api/assistant/ask` answers questions about stockouts, what to order and stock value. The model,
-when one is configured, can only answer through three tools that run the same queries the dashboard
+`POST /api/assistant/ask` answers questions about stockouts, what to order, slow-moving stock, excess stock and stock value. The model,
+when one is configured, can only answer through five tools that run the same queries the dashboard
 uses, so no figure can be invented: the answer carries the tool that produced it and the facts it
 returned.
 
 **No model key is configured in this build.** Without one the assistant uses a deterministic router over
-the same three tools, and `GET /api/assistant/status` reports `configured: false`. To connect a model,
+the same five tools, and `GET /api/assistant/status` reports `configured: false`. To connect a model,
 set one of these and restart the API:
 
 | Setting | Environment variable | Example |
