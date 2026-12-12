@@ -166,7 +166,7 @@ public static class AuthEndpoints
                     c.IsActive, c.User.LastLoginAt))
                 .ToListAsync();
             return Results.Ok(new { companyId = tenant.CompanyId, users });
-        }).RequireAuthorization("WaselUser");
+        }).RequireAuthorization("OwnerOnly");
 
         app.MapPost("/api/auth/users", async (CreateUserRequest body, HttpContext http, WaselDbContext db) =>
         {
@@ -229,6 +229,21 @@ public static class AuthEndpoints
             membership.IsActive = false;
             await db.SaveChangesAsync();
             return Results.Ok(new { userId, active = false });
+        }).RequireAuthorization("OwnerOnly");
+
+        app.MapPost("/api/auth/users/{userId:int}/activate", async (int userId, HttpContext http, WaselDbContext db) =>
+        {
+            var tenant = TenantContext.FromClaims(http.User);
+            if (tenant is null) return Results.Unauthorized();
+            if (!tenant.IsOwner)
+                return Results.Json(new { error = "Only the owner can reactivate a member." }, statusCode: 403);
+
+            db.TenantCompanyId = tenant.CompanyId;
+            var membership = await db.CompanyUsers.FirstOrDefaultAsync(c => c.CompanyId == tenant.CompanyId && c.UserId == userId);
+            if (membership is null) return Results.NotFound(new { error = "That person is not in your company." });
+            membership.IsActive = true;
+            await db.SaveChangesAsync();
+            return Results.Ok(new { userId, active = true });
         }).RequireAuthorization("OwnerOnly");
 
         // ---------------------------------------------------------------- password reset
