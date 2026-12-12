@@ -103,6 +103,8 @@ The endpoints, all read-only and all calculated from the database:
 | `GET /api/stock-health?asOf=2026-09-30&days=92` | Per warehouse: units on hand, stock value, how many products sit below their minimum, how many had no sale, days of cover. |
 | `GET /api/stockout-risk?asOf=2026-09-30&days=92&take=50` | Product/warehouse pairs that run out before a replacement can arrive, banded out/critical/high/medium/ok. |
 | `GET /api/replenishment?asOf=2026-09-30&days=92&targetCoverDays=30&take=50` | What to order, how much, and what it costs, with an urgent/soon/plan priority. |
+| `POST /api/imports/preview?type=stock` | Upload a CSV as `multipart/form-data` (field `file`). Validates it with the same rules as the loader, then rolls back, so nothing is written. `type=sales` for a sales file. |
+| `POST /api/imports?type=stock` | Upload and commit the same file. A file with any error row is validated but never committed. |
 | `GET /api/stock-health/export?asOf=2026-09-30&days=92` | The same stock health table as a CSV, with a totals row, for a review file. |
 | `GET /api/replenishment/export?asOf=2026-09-30&days=92&targetCoverDays=30&priority=urgent` | The replenishment list as a CSV a buyer can check and approve. The file starts with the parameters it was produced with, so it can be audited later. |
 
