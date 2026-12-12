@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Wasel.Api.Domain;
@@ -6,9 +7,9 @@ namespace Wasel.Api.Data;
 
 /// <summary>
 /// The Wasel schema: fourteen tables, one shared database, CompanyId on every tenant table.
-/// Provider specific details (column types, ISJSON checks, filtered indexes, rowversion) are applied
-/// only when the provider is SQL Server. The model stays loadable on SQLite so the import pipeline can
-/// be exercised without a SQL Server instance; see docs/SQL_LOAD.md.
+/// SQL Server keeps the full T-SQL shape: ISJSON checks, filtered indexes, rowversion. PostgreSQL gets the
+/// same model in PostgreSQL terms: json validity checks, partial indexes, a plain concurrency token. The
+/// model still loads on SQLite, which exists only for throwaway experiments; see docs/SQL_LOAD.md.
 /// </summary>
 public class WaselDbContext : DbContext
 {
@@ -38,10 +39,27 @@ public class WaselDbContext : DbContext
     /// </summary>
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
-        if (!Database.IsSqlServer())
+        // SQLite only: it has no decimal type and will not aggregate decimals in SQL. SQL Server keeps
+        // decimal(18,x) and PostgreSQL keeps numeric(18,x), so both stay exact.
+        if (!Database.IsSqlServer() && !Database.IsNpgsql())
         {
             configurationBuilder.Properties<decimal>().HaveConversion<double>();
             configurationBuilder.Properties<decimal?>().HaveConversion<double?>();
+        }
+
+        if (Database.IsNpgsql())
+        {
+            // Timestamps in this application are business wall-clock values (the company's time zone is
+            // Africa/Cairo), not instants, so they are stored as "timestamp without time zone". Npgsql 8
+            // refuses any other Kind there, and this code base mixes UtcNow with values parsed out of CSV
+            // files, so the Kind is normalised on the way in and out. SQL Server stores the same values in
+            // datetime2, which carries no Kind at all.
+            configurationBuilder.Properties<DateTime>()
+                .HaveColumnType("timestamp without time zone")
+                .HaveConversion<WallClockConverter>();
+            configurationBuilder.Properties<DateTime?>()
+                .HaveColumnType("timestamp without time zone")
+                .HaveConversion<WallClockConverter>();
         }
     }
 
@@ -50,6 +68,13 @@ public class WaselDbContext : DbContext
 
     private static void AsEnum<TEnum>(PropertyBuilder<TEnum?> p) where TEnum : struct, Enum
         => p.HasConversion<string>().HasColumnType("varchar(30)");
+
+    /// <summary>
+    /// Check constraint text is written once with double-quoted identifiers, which PostgreSQL needs because
+    /// it folds unquoted names to lower case. SQL Server gets the same expression with [brackets].
+    /// </summary>
+    private static string Ck(string expression, bool sql)
+        => sql ? Regex.Replace(expression, "\"([A-Za-z_][A-Za-z0-9_]*)\"", "[$1]") : expression;
 
     /// <summary>SQL Server uses rowversion; other providers get a plain concurrency token.</summary>
     private static void RowVersion(PropertyBuilder<byte[]> p, bool sql)
@@ -60,8 +85,10 @@ public class WaselDbContext : DbContext
 
     protected override void OnModelCreating(ModelBuilder b)
     {
-        // SQL Server is the target. SQLite support exists only so the loader can be proven here.
         var sql = Database.IsSqlServer();
+        var pg = Database.IsNpgsql();
+        // SQL Server tables live in dbo. PostgreSQL uses the default schema (public).
+        string? schema = sql ? "dbo" : null;
         var qty = (18, 3);
         var cost = (18, 4);
         var money = (18, 2);
@@ -71,11 +98,12 @@ public class WaselDbContext : DbContext
 
         b.Entity<Company>(e =>
         {
-            e.ToTable("Company", "dbo", t =>
+            e.ToTable("Company", schema, t =>
             {
-                    if (!sql) return;
-                t.HasCheckConstraint("CK_Company_CurrencyCode", "CurrencyCode NOT LIKE '%[^A-Z]%' AND LEN(CurrencyCode) = 3");
-                t.HasCheckConstraint("CK_Company_DefaultLeadTimeDays", "DefaultLeadTimeDays IS NULL OR DefaultLeadTimeDays BETWEEN 0 AND 365");
+                if (!sql && !pg) return;
+                if (sql) t.HasCheckConstraint("CK_Company_CurrencyCode", Ck("\"CurrencyCode\" NOT LIKE '%[^A-Z]%' AND LEN(\"CurrencyCode\") = 3", sql));
+                else t.HasCheckConstraint("CK_Company_CurrencyCode", Ck("\"CurrencyCode\" ~ '^[A-Z]{3}$'", sql));
+                t.HasCheckConstraint("CK_Company_DefaultLeadTimeDays", Ck("\"DefaultLeadTimeDays\" IS NULL OR \"DefaultLeadTimeDays\" BETWEEN 0 AND 365", sql));
             });
             e.HasKey(x => x.CompanyId);
             e.Property(x => x.Name).HasMaxLength(200).IsRequired();
@@ -87,7 +115,7 @@ public class WaselDbContext : DbContext
 
         b.Entity<AppUser>(e =>
         {
-            e.ToTable("AppUser", "dbo");
+            e.ToTable("AppUser", schema);
             e.HasKey(x => x.UserId);
             e.Property(x => x.Email).HasMaxLength(256).IsRequired();
             e.HasIndex(x => x.Email).IsUnique();
@@ -100,7 +128,7 @@ public class WaselDbContext : DbContext
 
         b.Entity<CompanyUser>(e =>
         {
-            e.ToTable("CompanyUser", "dbo");
+            e.ToTable("CompanyUser", schema);
             e.HasKey(x => new { x.CompanyId, x.UserId });
             AsEnum(e.Property(x => x.Role));
             e.Property(x => x.IsActive).HasDefaultValue(true);
@@ -114,7 +142,7 @@ public class WaselDbContext : DbContext
 
         b.Entity<Warehouse>(e =>
         {
-            e.ToTable("Warehouse", "dbo");
+            e.ToTable("Warehouse", schema);
             e.HasKey(x => x.WarehouseId);
             e.HasAlternateKey(x => new { x.CompanyId, x.WarehouseId });
             e.Property(x => x.Code).HasMaxLength(30).IsRequired();
@@ -128,10 +156,10 @@ public class WaselDbContext : DbContext
 
         b.Entity<Product>(e =>
         {
-            e.ToTable("Product", "dbo", t =>
+            e.ToTable("Product", schema, t =>
             {
-                    if (!sql) return;
-                t.HasCheckConstraint("CK_Product_LeadTimeDays", "LeadTimeDays IS NULL OR LeadTimeDays BETWEEN 0 AND 365");
+                if (!sql && !pg) return;
+                t.HasCheckConstraint("CK_Product_LeadTimeDays", Ck("\"LeadTimeDays\" IS NULL OR \"LeadTimeDays\" BETWEEN 0 AND 365", sql));
             });
             e.HasKey(x => x.ProductId);
             e.HasAlternateKey(x => new { x.CompanyId, x.ProductId });
@@ -145,6 +173,7 @@ public class WaselDbContext : DbContext
             RowVersion(e.Property(x => x.RowVersion), sql);
             e.HasIndex(x => new { x.CompanyId, x.Sku }).IsUnique();
             if (sql) e.HasIndex(x => new { x.CompanyId, x.Barcode }).HasFilter("[Barcode] IS NOT NULL");
+            else if (pg) e.HasIndex(x => new { x.CompanyId, x.Barcode }).HasFilter("\"Barcode\" IS NOT NULL");
             e.HasOne(x => x.Company).WithMany().HasForeignKey(x => x.CompanyId).OnDelete(DeleteBehavior.Restrict);
             e.HasOne(x => x.CreatedByImportBatch).WithMany().HasForeignKey(x => x.CreatedByImportBatchId).OnDelete(DeleteBehavior.Restrict);
             e.HasQueryFilter(x => TenantCompanyId == 0 || x.CompanyId == TenantCompanyId);
@@ -154,14 +183,14 @@ public class WaselDbContext : DbContext
 
         b.Entity<ImportBatch>(e =>
         {
-            e.ToTable("ImportBatch", "dbo", t =>
+            e.ToTable("ImportBatch", schema, t =>
             {
-                    if (!sql) return;
-                t.HasCheckConstraint("CK_ImportBatch_ImportType", "ImportType IN ('Stock','Sales')");
-                t.HasCheckConstraint("CK_ImportBatch_SourceFormat", "SourceFormat IN ('CSV','XLSX')");
-                t.HasCheckConstraint("CK_ImportBatch_Status", "Status IN ('Uploaded','Validated','Committed','Discarded','Failed','Superseded','Reverted')");
-                t.HasCheckConstraint("CK_ImportBatch_Period", "PeriodStart IS NULL OR PeriodEnd IS NULL OR PeriodStart <= PeriodEnd");
-                t.HasCheckConstraint("CK_ImportBatch_CommitColumns", "(CommittedByUserId IS NULL AND CommittedAt IS NULL) OR (CommittedByUserId IS NOT NULL AND CommittedAt IS NOT NULL)");
+                if (!sql && !pg) return;
+                t.HasCheckConstraint("CK_ImportBatch_ImportType", Ck("\"ImportType\" IN ('Stock','Sales')", sql));
+                t.HasCheckConstraint("CK_ImportBatch_SourceFormat", Ck("\"SourceFormat\" IN ('CSV','XLSX')", sql));
+                t.HasCheckConstraint("CK_ImportBatch_Status", Ck("\"Status\" IN ('Uploaded','Validated','Committed','Discarded','Failed','Superseded','Reverted')", sql));
+                t.HasCheckConstraint("CK_ImportBatch_Period", Ck("\"PeriodStart\" IS NULL OR \"PeriodEnd\" IS NULL OR \"PeriodStart\" <= \"PeriodEnd\"", sql));
+                t.HasCheckConstraint("CK_ImportBatch_CommitColumns", Ck("(\"CommittedByUserId\" IS NULL AND \"CommittedAt\" IS NULL) OR (\"CommittedByUserId\" IS NOT NULL AND \"CommittedAt\" IS NOT NULL)", sql));
             });
             e.HasKey(x => x.ImportBatchId);
             e.HasAlternateKey(x => new { x.CompanyId, x.ImportBatchId });
@@ -169,7 +198,7 @@ public class WaselDbContext : DbContext
             AsEnum(e.Property(x => x.SourceFormat));
             AsEnum(e.Property(x => x.Status));
             e.Property(x => x.FileName).HasMaxLength(260).IsRequired();
-            e.Property(x => x.FileSha256).HasColumnType("binary(32)").IsRequired();
+            e.Property(x => x.FileSha256).HasColumnType(sql ? "binary(32)" : "bytea").IsRequired();
             e.Property(x => x.RevertReason).HasMaxLength(500);
             RowVersion(e.Property(x => x.RowVersion), sql);
             if (sql)
@@ -177,6 +206,12 @@ public class WaselDbContext : DbContext
                 e.HasIndex(x => new { x.CompanyId, x.ImportType, x.FileSha256 })
                     .IsUnique()
                     .HasFilter("[Status] IN ('Uploaded','Validated','Committed')");
+            }
+            else if (pg)
+            {
+                e.HasIndex(x => new { x.CompanyId, x.ImportType, x.FileSha256 })
+                    .IsUnique()
+                    .HasFilter("\"Status\" IN ('Uploaded','Validated','Committed')");
             }
             e.HasIndex(x => new { x.CompanyId, x.ImportType, x.UploadedAt });
             e.HasOne(x => x.Company).WithMany().HasForeignKey(x => x.CompanyId).OnDelete(DeleteBehavior.Restrict);
@@ -186,18 +221,20 @@ public class WaselDbContext : DbContext
 
         b.Entity<ImportRow>(e =>
         {
-            e.ToTable("ImportRow", "dbo", t =>
+            e.ToTable("ImportRow", schema, t =>
             {
-                    if (!sql) return;
-                if (sql) t.HasCheckConstraint("CK_ImportRow_RawData", "ISJSON(RawData) = 1");
-                if (sql) t.HasCheckConstraint("CK_ImportRow_ParsedData", "ParsedData IS NULL OR ISJSON(ParsedData) = 1");
-                t.HasCheckConstraint("CK_ImportRow_Status", "Status IN ('Pending','Valid','Warning','Error')");
+                if (!sql && !pg) return;
+                if (sql) t.HasCheckConstraint("CK_ImportRow_RawData", Ck("ISJSON(\"RawData\") = 1", sql));
+                else t.HasCheckConstraint("CK_ImportRow_RawData", Ck("pg_input_is_valid(\"RawData\", 'json')", sql));
+                if (sql) t.HasCheckConstraint("CK_ImportRow_ParsedData", Ck("\"ParsedData\" IS NULL OR ISJSON(\"ParsedData\") = 1", sql));
+                else t.HasCheckConstraint("CK_ImportRow_ParsedData", Ck("\"ParsedData\" IS NULL OR pg_input_is_valid(\"ParsedData\", 'json')", sql));
+                t.HasCheckConstraint("CK_ImportRow_Status", Ck("\"Status\" IN ('Pending','Valid','Warning','Error')", sql));
             });
             e.HasKey(x => x.ImportRowId);
             e.HasAlternateKey(x => new { x.CompanyId, x.ImportRowId });
             e.Property(x => x.RawData).HasColumnType(sql ? "nvarchar(max)" : "text").IsRequired();
             e.Property(x => x.ParsedData).HasColumnType(sql ? "nvarchar(max)" : "text");
-            e.Property(x => x.RowHash).HasColumnType("binary(32)");
+            e.Property(x => x.RowHash).HasColumnType(sql ? "binary(32)" : "bytea");
             AsEnum(e.Property(x => x.Status));
             e.HasIndex(x => new { x.ImportBatchId, x.RowNumber }).IsUnique();
             e.HasIndex(x => new { x.ImportBatchId, x.Status });
@@ -208,10 +245,10 @@ public class WaselDbContext : DbContext
 
         b.Entity<ImportRowIssue>(e =>
         {
-            e.ToTable("ImportRowIssue", "dbo", t =>
+            e.ToTable("ImportRowIssue", schema, t =>
             {
-                    if (!sql) return;
-                t.HasCheckConstraint("CK_ImportRowIssue_Severity", "Severity IN ('Error','Warning','Info')");
+                if (!sql && !pg) return;
+                t.HasCheckConstraint("CK_ImportRowIssue_Severity", Ck("\"Severity\" IN ('Error','Warning','Info')", sql));
             });
             e.HasKey(x => x.ImportRowIssueId);
             AsEnum(e.Property(x => x.Severity));
@@ -229,13 +266,13 @@ public class WaselDbContext : DbContext
 
         b.Entity<StockSnapshot>(e =>
         {
-            e.ToTable("StockSnapshot", "dbo", t =>
+            e.ToTable("StockSnapshot", schema, t =>
             {
-                    if (!sql) return;
-                t.HasCheckConstraint("CK_StockSnapshot_RecordStatus", "RecordStatus IN ('Active','Superseded','Reverted')");
-                t.HasCheckConstraint("CK_StockSnapshot_OnOrder", "QuantityOnOrder IS NULL OR QuantityOnOrder >= 0");
-                t.HasCheckConstraint("CK_StockSnapshot_UnitCost", "UnitCost IS NULL OR UnitCost >= 0");
-                t.HasCheckConstraint("CK_StockSnapshot_MinStockQty", "MinStockQty IS NULL OR MinStockQty >= 0");
+                if (!sql && !pg) return;
+                t.HasCheckConstraint("CK_StockSnapshot_RecordStatus", Ck("\"RecordStatus\" IN ('Active','Superseded','Reverted')", sql));
+                t.HasCheckConstraint("CK_StockSnapshot_OnOrder", Ck("\"QuantityOnOrder\" IS NULL OR \"QuantityOnOrder\" >= 0", sql));
+                t.HasCheckConstraint("CK_StockSnapshot_UnitCost", Ck("\"UnitCost\" IS NULL OR \"UnitCost\" >= 0", sql));
+                t.HasCheckConstraint("CK_StockSnapshot_MinStockQty", Ck("\"MinStockQty\" IS NULL OR \"MinStockQty\" >= 0", sql));
             });
             e.HasKey(x => x.StockSnapshotId);
             e.HasAlternateKey(x => new { x.CompanyId, x.StockSnapshotId });
@@ -251,9 +288,18 @@ public class WaselDbContext : DbContext
                 e.HasIndex(x => new { x.CompanyId, x.WarehouseId, x.ProductId, x.AsOfDate })
                     .IsUnique()
                     .HasFilter("[RecordStatus] = 'Active'");
+                SqlServerIndexBuilderExtensions.IncludeProperties(
+                    e.HasIndex(x => new { x.CompanyId, x.ProductId, x.WarehouseId, x.AsOfDate })
+                        .HasFilter("[RecordStatus] = 'Active'"),
+                    x => new { x.QuantityOnHand, x.QuantityOnOrder });
+            }
+            else if (pg)
+            {
+                e.HasIndex(x => new { x.CompanyId, x.WarehouseId, x.ProductId, x.AsOfDate })
+                    .IsUnique()
+                    .HasFilter("\"RecordStatus\" = 'Active'");
                 e.HasIndex(x => new { x.CompanyId, x.ProductId, x.WarehouseId, x.AsOfDate })
-                    .HasFilter("[RecordStatus] = 'Active'")
-                    .IncludeProperties(x => new { x.QuantityOnHand, x.QuantityOnOrder });
+                    .HasFilter("\"RecordStatus\" = 'Active'");
             }
             e.HasIndex(x => x.ImportBatchId);
             e.HasOne(x => x.Warehouse).WithMany().HasForeignKey(x => new { x.CompanyId, x.WarehouseId })
@@ -266,12 +312,12 @@ public class WaselDbContext : DbContext
 
         b.Entity<SalesRecord>(e =>
         {
-            e.ToTable("SalesRecord", "dbo", t =>
+            e.ToTable("SalesRecord", schema, t =>
             {
-                    if (!sql) return;
-                t.HasCheckConstraint("CK_SalesRecord_RecordStatus", "RecordStatus IN ('Active','Superseded','Reverted')");
-                t.HasCheckConstraint("CK_SalesRecord_Quantity", "Quantity <> 0");
-                t.HasCheckConstraint("CK_SalesRecord_LineNumber", "DocumentNumber IS NULL OR LineNumber IS NOT NULL");
+                if (!sql && !pg) return;
+                t.HasCheckConstraint("CK_SalesRecord_RecordStatus", Ck("\"RecordStatus\" IN ('Active','Superseded','Reverted')", sql));
+                t.HasCheckConstraint("CK_SalesRecord_Quantity", Ck("\"Quantity\" <> 0", sql));
+                t.HasCheckConstraint("CK_SalesRecord_LineNumber", Ck("\"DocumentNumber\" IS NULL OR \"LineNumber\" IS NOT NULL", sql));
             });
             e.HasKey(x => x.SalesRecordId);
             e.Property(x => x.SaleDate).HasColumnType("date");
@@ -285,9 +331,18 @@ public class WaselDbContext : DbContext
                 e.HasIndex(x => new { x.CompanyId, x.WarehouseId, x.DocumentNumber, x.LineNumber })
                     .IsUnique()
                     .HasFilter("[RecordStatus] = 'Active' AND [DocumentNumber] IS NOT NULL AND [LineNumber] IS NOT NULL");
+                SqlServerIndexBuilderExtensions.IncludeProperties(
+                    e.HasIndex(x => new { x.CompanyId, x.ProductId, x.WarehouseId, x.SaleDate })
+                        .HasFilter("[RecordStatus] = 'Active'"),
+                    x => new { x.Quantity, x.NetAmount });
+            }
+            else if (pg)
+            {
+                e.HasIndex(x => new { x.CompanyId, x.WarehouseId, x.DocumentNumber, x.LineNumber })
+                    .IsUnique()
+                    .HasFilter("\"RecordStatus\" = 'Active' AND \"DocumentNumber\" IS NOT NULL AND \"LineNumber\" IS NOT NULL");
                 e.HasIndex(x => new { x.CompanyId, x.ProductId, x.WarehouseId, x.SaleDate })
-                    .HasFilter("[RecordStatus] = 'Active'")
-                    .IncludeProperties(x => new { x.Quantity, x.NetAmount });
+                    .HasFilter("\"RecordStatus\" = 'Active'");
             }
             e.HasIndex(x => x.ImportBatchId);
             e.HasOne(x => x.Warehouse).WithMany().HasForeignKey(x => new { x.CompanyId, x.WarehouseId })
@@ -302,13 +357,13 @@ public class WaselDbContext : DbContext
 
         b.Entity<Recommendation>(e =>
         {
-            e.ToTable("Recommendation", "dbo", t =>
+            e.ToTable("Recommendation", schema, t =>
             {
-                    if (!sql) return;
-                t.HasCheckConstraint("CK_Recommendation_Status", "Status IN ('Draft','Approved','Rejected','Superseded')");
-                t.HasCheckConstraint("CK_Recommendation_Window", "SalesWindowStart <= SalesWindowEnd");
-                t.HasCheckConstraint("CK_Recommendation_Decided", "(Status NOT IN ('Approved','Rejected')) OR (DecidedByUserId IS NOT NULL AND DecidedAt IS NOT NULL)");
-                if (sql) t.HasCheckConstraint("CK_Recommendation_Parameters", "ISJSON(ParametersJson) = 1");
+                if (!sql && !pg) return;
+                t.HasCheckConstraint("CK_Recommendation_Status", Ck("\"Status\" IN ('Draft','Approved','Rejected','Superseded')", sql));
+                t.HasCheckConstraint("CK_Recommendation_Window", Ck("\"SalesWindowStart\" <= \"SalesWindowEnd\"", sql));
+                t.HasCheckConstraint("CK_Recommendation_Decided", Ck("(\"Status\" NOT IN ('Approved','Rejected')) OR (\"DecidedByUserId\" IS NOT NULL AND \"DecidedAt\" IS NOT NULL)", sql));
+                if (sql) t.HasCheckConstraint("CK_Recommendation_Parameters", Ck("ISJSON(\"ParametersJson\") = 1", sql));
             });
             e.HasKey(x => x.RecommendationId);
             e.HasAlternateKey(x => new { x.CompanyId, x.RecommendationId });
@@ -328,7 +383,7 @@ public class WaselDbContext : DbContext
 
         b.Entity<RecommendationInputBatch>(e =>
         {
-            e.ToTable("RecommendationInputBatch", "dbo");
+            e.ToTable("RecommendationInputBatch", schema);
             e.HasKey(x => new { x.RecommendationId, x.ImportBatchId });
             e.HasOne(x => x.Recommendation).WithMany().HasForeignKey(x => new { x.CompanyId, x.RecommendationId })
                 .HasPrincipalKey(x => new { x.CompanyId, x.RecommendationId }).OnDelete(DeleteBehavior.Restrict);
@@ -339,17 +394,17 @@ public class WaselDbContext : DbContext
 
         b.Entity<RecommendationItem>(e =>
         {
-            e.ToTable("RecommendationItem", "dbo", t =>
+            e.ToTable("RecommendationItem", schema, t =>
             {
-                    if (!sql) return;
-                t.HasCheckConstraint("CK_RecommendationItem_FindingType", "FindingType IN ('StockoutRisk','Overstock','SlowMover','InsufficientData')");
-                t.HasCheckConstraint("CK_RecommendationItem_Confidence", "ConfidenceLevel IS NULL OR ConfidenceLevel IN ('High','Medium','Low')");
-                t.HasCheckConstraint("CK_RecommendationItem_Decision", "DecisionStatus IN ('Pending','Accepted','Modified','Rejected')");
-                t.HasCheckConstraint("CK_RecommendationItem_LeadTimeSource", "LeadTimeSource IS NULL OR LeadTimeSource IN ('Product','CompanyDefault')");
-                t.HasCheckConstraint("CK_RecommendationItem_ExplanationSource", "ExplanationSource IS NULL OR ExplanationSource IN ('Template','AI')");
-                t.HasCheckConstraint("CK_RecommendationItem_SuggestedOrderQty", "SuggestedOrderQty IS NULL OR SuggestedOrderQty >= 0");
-                t.HasCheckConstraint("CK_RecommendationItem_ApprovedQuantity", "ApprovedQuantity IS NULL OR ApprovedQuantity >= 0");
-                if (sql) t.HasCheckConstraint("CK_RecommendationItem_Trace", "ISJSON(CalculationTraceJson) = 1");
+                if (!sql && !pg) return;
+                t.HasCheckConstraint("CK_RecommendationItem_FindingType", Ck("\"FindingType\" IN ('StockoutRisk','Overstock','SlowMover','InsufficientData')", sql));
+                t.HasCheckConstraint("CK_RecommendationItem_Confidence", Ck("\"ConfidenceLevel\" IS NULL OR \"ConfidenceLevel\" IN ('High','Medium','Low')", sql));
+                t.HasCheckConstraint("CK_RecommendationItem_Decision", Ck("\"DecisionStatus\" IN ('Pending','Accepted','Modified','Rejected')", sql));
+                t.HasCheckConstraint("CK_RecommendationItem_LeadTimeSource", Ck("\"LeadTimeSource\" IS NULL OR \"LeadTimeSource\" IN ('Product','CompanyDefault')", sql));
+                t.HasCheckConstraint("CK_RecommendationItem_ExplanationSource", Ck("\"ExplanationSource\" IS NULL OR \"ExplanationSource\" IN ('Template','AI')", sql));
+                t.HasCheckConstraint("CK_RecommendationItem_SuggestedOrderQty", Ck("\"SuggestedOrderQty\" IS NULL OR \"SuggestedOrderQty\" >= 0", sql));
+                t.HasCheckConstraint("CK_RecommendationItem_ApprovedQuantity", Ck("\"ApprovedQuantity\" IS NULL OR \"ApprovedQuantity\" >= 0", sql));
+                if (sql) t.HasCheckConstraint("CK_RecommendationItem_Trace", Ck("ISJSON(\"CalculationTraceJson\") = 1", sql));
             });
             e.HasKey(x => x.RecommendationItemId);
             AsEnum(e.Property(x => x.FindingType));
@@ -387,11 +442,12 @@ public class WaselDbContext : DbContext
 
         b.Entity<AuditLog>(e =>
         {
-            e.ToTable("AuditLog", "dbo", t =>
+            e.ToTable("AuditLog", schema, t =>
             {
-                    if (!sql) return;
-                t.HasCheckConstraint("CK_AuditLog_ActorType", "ActorType IN ('User','System','AI')");
-                if (sql) t.HasCheckConstraint("CK_AuditLog_Details", "DetailsJson IS NULL OR ISJSON(DetailsJson) = 1");
+                if (!sql && !pg) return;
+                t.HasCheckConstraint("CK_AuditLog_ActorType", Ck("\"ActorType\" IN ('User','System','AI')", sql));
+                if (sql) t.HasCheckConstraint("CK_AuditLog_Details", Ck("\"DetailsJson\" IS NULL OR ISJSON(\"DetailsJson\") = 1", sql));
+                else t.HasCheckConstraint("CK_AuditLog_Details", Ck("\"DetailsJson\" IS NULL OR pg_input_is_valid(\"DetailsJson\", 'json')", sql));
             });
             e.HasKey(x => x.AuditLogId);
             AsEnum(e.Property(x => x.ActorType));
@@ -403,5 +459,18 @@ public class WaselDbContext : DbContext
             e.HasIndex(x => new { x.CompanyId, x.EntityType, x.EntityId, x.OccurredAt });
             e.HasIndex(x => new { x.ActorUserId, x.OccurredAt });
         });
+    }
+}
+
+/// <summary>
+/// Stores a DateTime as a wall-clock value: the Kind is dropped on the way in and comes back as
+/// Unspecified. Used only for PostgreSQL, where "timestamp without time zone" demands it.
+/// </summary>
+public sealed class WallClockConverter : Microsoft.EntityFrameworkCore.Storage.ValueConversion.ValueConverter<DateTime, DateTime>
+{
+    public WallClockConverter() : base(
+        value => DateTime.SpecifyKind(value, DateTimeKind.Unspecified),
+        value => DateTime.SpecifyKind(value, DateTimeKind.Unspecified))
+    {
     }
 }
