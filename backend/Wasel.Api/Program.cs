@@ -121,6 +121,73 @@ app.MapGet("/api/replenishment", async (WaselDbContext db, ReplenishmentQuery qu
 });
 
 // ---------------------------------------------------------------------------------------------
+// Uploads. The same ImportService the command line uses, so a file that passes here is the file
+// that command would accept. "preview" validates and then rolls the transaction back, so nothing
+// is written; "commit" runs the identical path and keeps it.
+// ---------------------------------------------------------------------------------------------
+
+static async Task<(string? Path, IResult? Error)> ReceiveCsv(HttpRequest request)
+{
+    if (!request.HasFormContentType)
+        return (null, Results.BadRequest(new { error = "Send the file as multipart/form-data with a field named file." }));
+
+    var form = await request.ReadFormAsync();
+    var file = form.Files.GetFile("file") ?? form.Files.FirstOrDefault();
+    if (file is null || file.Length == 0)
+        return (null, Results.BadRequest(new { error = "No file was received." }));
+
+    var path = Path.Combine(Path.GetTempPath(), $"wasel-upload-{Guid.NewGuid():N}{Path.GetExtension(file.FileName)}");
+    await using var stream = File.Create(path);
+    await file.CopyToAsync(stream);
+    return (path, null);
+}
+
+app.MapPost("/api/imports/preview", async (HttpRequest request, WaselDbContext db, ImportService service, string? type) =>
+{
+    db.TenantCompanyId = demoCompanyId;
+    var kind = (type ?? "stock").ToLowerInvariant();
+    var (path, error) = await ReceiveCsv(request);
+    if (error is not null) return error;
+
+    var user = await db.AppUsers.FirstAsync(u => u.Email == "system@wasel.local");
+    var transaction = await db.Database.BeginTransactionAsync();
+    try
+    {
+        var report = kind == "sales"
+            ? await service.ImportSalesAsync(path!, demoCompanyId, user.UserId, commit: false)
+            : await service.ImportStockAsync(path!, demoCompanyId, user.UserId, commit: false);
+        await transaction.RollbackAsync();
+        return Results.Ok(new { preview = true, type = kind, written = false, report });
+    }
+    finally
+    {
+        await transaction.DisposeAsync();
+        File.Delete(path!);
+    }
+});
+
+app.MapPost("/api/imports", async (HttpRequest request, WaselDbContext db, ImportService service, string? type) =>
+{
+    db.TenantCompanyId = demoCompanyId;
+    var kind = (type ?? "stock").ToLowerInvariant();
+    var (path, error) = await ReceiveCsv(request);
+    if (error is not null) return error;
+
+    var user = await db.AppUsers.FirstAsync(u => u.Email == "system@wasel.local");
+    try
+    {
+        var report = kind == "sales"
+            ? await service.ImportSalesAsync(path!, demoCompanyId, user.UserId)
+            : await service.ImportStockAsync(path!, demoCompanyId, user.UserId);
+        return Results.Ok(new { preview = false, type = kind, written = report.Committed, report });
+    }
+    finally
+    {
+        File.Delete(path!);
+    }
+});
+
+// ---------------------------------------------------------------------------------------------
 // Review exports. A buyer reviews these two files outside the app and signs off on the order list,
 // so the CSV carries the parameters it was produced with and nothing else: no identifiers the
 // reader cannot check, no hidden state.
