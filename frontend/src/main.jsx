@@ -4,7 +4,7 @@ import {
   LayoutDashboard, Boxes, ClipboardList, Clock3, Package, BrainCircuit,
   Search, Bell, ChevronDown, ArrowUpRight, AlertTriangle, TrendingUp, CircleHelp,
   Menu, X, Download, Filter, Sparkles, CheckCircle2, Warehouse, BarChart3,
-  Upload, FileCheck2, AlertCircle, LogOut, Send, RefreshCw, Wallet
+  Upload, FileCheck2, AlertCircle, LogOut, Send, RefreshCw, Wallet, UserRound
 } from 'lucide-react';
 import './styles.css';
 
@@ -83,12 +83,22 @@ function Login({ onSignedIn }) {
   const [form, setForm] = useState({ email: '', password: '', companyName: '', displayName: '' });
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState(null);
+  const [notice, setNotice] = useState(null);
+  const [reset, setReset] = useState({ code: '', newPassword: '' });
   const set = (key) => (e) => setForm(f => ({ ...f, [key]: e.target.value }));
 
   const submit = async (e) => {
     e.preventDefault();
     setBusy(true); setFailure(null);
     try {
+      if (mode === 'reset') {
+        await api('/api/auth/reset-password', { method: 'POST', body: { email: form.email, code: reset.code, newPassword: reset.newPassword } });
+        setMode('login');
+        setForm(f => ({ ...f, password: '' }));
+        setReset({ code: '', newPassword: '' });
+        setNotice('Password changed. Sign in with the new one.');
+        return;
+      }
       const path = mode === 'login' ? '/api/auth/login' : '/api/auth/register';
       const session = await api(path, { method: 'POST', body: form });
       saveSession(session);
@@ -103,25 +113,35 @@ function Login({ onSignedIn }) {
   return <div className="auth-shell">
     <div className="auth-card">
       <div className="brand auth-brand"><div className="brand-mark"><Boxes size={22} /></div><div><b>Wasel</b><small>WASEL INTELLIGENCE</small></div></div>
-      <h2>{mode === 'login' ? 'Sign in to your workspace' : 'Create your company workspace'}</h2>
+      <h2>{mode === 'login' ? 'Sign in to your workspace' : mode === 'register' ? 'Create your company workspace' : 'Set a new password'}</h2>
       <p className="auth-note">
         {mode === 'login'
           ? 'Inventory intelligence for distributors. Every figure comes from your own imported data.'
-          : 'The first account becomes the owner of the company and can add the rest of the team.'}
+          : mode === 'register'
+            ? 'The first account becomes the owner of the company and can add the rest of the team.'
+            : 'Enter the one-time code your company owner gave you. It works once and expires after 30 minutes.'}
       </p>
+      {notice && <p className="ask-hint" style={{ marginBottom: '10px' }}>{notice}</p>}
       <form onSubmit={submit} className="auth-form">
         {mode === 'register' && <>
           <label>Company name<input value={form.companyName} onChange={set('companyName')} placeholder="Example Distribution Co." required /></label>
           <label>Your name<input value={form.displayName} onChange={set('displayName')} placeholder="Hend Abdo" /></label>
         </>}
         <label>Email<input type="email" value={form.email} onChange={set('email')} placeholder="you@company.com" required /></label>
-        <label>Password<input type="password" value={form.password} onChange={set('password')} placeholder={mode === 'register' ? 'At least 10 characters, letters and digits' : ''} required /></label>
+        {mode === 'reset'
+          ? <>
+              <label>Reset code<input value={reset.code} onChange={e => setReset(r => ({ ...r, code: e.target.value }))} placeholder="ABCD-EFGH-JK" required /></label>
+              <label>New password<input type="password" value={reset.newPassword} onChange={e => setReset(r => ({ ...r, newPassword: e.target.value }))} placeholder="At least 10 characters, letters and digits" required /></label>
+            </>
+          : <label>Password<input type="password" value={form.password} onChange={set('password')} placeholder={mode === 'register' ? 'At least 10 characters, letters and digits' : ''} required /></label>}
         {failure && <p className="ask-error"><AlertCircle size={15} /> {failure}</p>}
-        <button className="primary-btn auth-submit" disabled={busy}>{busy ? 'Working…' : mode === 'login' ? 'Sign in' : 'Create workspace'}</button>
+        <button className="primary-btn auth-submit" disabled={busy}>{busy ? 'Working…' : mode === 'login' ? 'Sign in' : mode === 'register' ? 'Create workspace' : 'Set new password'}</button>
       </form>
-      <button className="link-btn" onClick={() => { setMode(mode === 'login' ? 'register' : 'login'); setFailure(null); }}>
+      {mode !== 'reset' && <button className="link-btn" onClick={() => { setMode(mode === 'login' ? 'register' : 'login'); setFailure(null); }}>
         {mode === 'login' ? 'New here? Create a company workspace' : 'Already have an account? Sign in'}
-      </button>
+      </button>}
+      {mode === 'login' && <button className="link-btn" onClick={() => { setMode('reset'); setFailure(null); setNotice(null); }}>Have a reset code from your owner?</button>}
+      {mode === 'reset' && <button className="link-btn" onClick={() => { setMode('login'); setFailure(null); }}>Back to sign in</button>}
     </div>
   </div>;
 }
@@ -159,6 +179,7 @@ function Sidebar({ page, setPage, mobileOpen, setMobileOpen, alerts, session, on
     { id: 'overview', label: 'Overview', icon: LayoutDashboard },
     { id: 'inventory', label: 'Inventory', icon: Boxes },
     { id: 'warehouses', label: 'Warehouses', icon: Warehouse },
+    { id: 'team', label: 'Team', icon: UserRound },
     { id: 'orders', label: 'Replenishment', icon: ClipboardList },
     { id: 'slow', label: 'Slow moving', icon: Clock3 },
     { id: 'excess', label: 'Excess stock', icon: Package },
@@ -653,6 +674,69 @@ function WarehousesPage({ token, onUnauthorized, canManage }) {
   </>;
 }
 
+
+// ---------------------------------------------------------------- team (owner)
+function TeamPage({ token, onUnauthorized, session }) {
+  const [state, setState] = useState({ loading: true, error: null, users: [] });
+  const [issued, setIssued] = useState(null);
+  const [busyId, setBusyId] = useState(null);
+  const isOwner = session?.user?.role === 'Owner';
+
+  const load = useCallback(async () => {
+    setState(s => ({ ...s, loading: true, error: null }));
+    try {
+      const data = await api('/api/auth/users', { token });
+      setState({ loading: false, error: null, users: data.users });
+    } catch (error) {
+      if (error.status === 401) onUnauthorized();
+      setState({ loading: false, error: error.message, users: [] });
+    }
+  }, [token, onUnauthorized]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const issue = async (user) => {
+    setBusyId(user.userId); setIssued(null);
+    try {
+      const data = await api(`/api/auth/users/${user.userId}/reset-code`, { token, method: 'POST' });
+      setIssued(data);
+      load();
+    } catch (error) {
+      if (error.status === 401) onUnauthorized();
+      setIssued({ error: error.message });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  return <>
+    <div className="welcome-row"><div><div className="eyebrow"><span className="live-dot" /> Company members</div><h2>Team</h2><p>Who can sign in to this company, and their role. A password reset is a one-time code you hand over yourself; nothing is emailed.</p></div></div>
+    {issued && !issued.error && <section className="panel" style={{ borderColor: '#a7f3d0', marginBottom: '14px' }}>
+      <div className="panel-head"><div><h3>Reset code for {issued.displayName}</h3><p>Shown once. Give it to them directly; it expires {day(issued.expiresAt)} at {String(issued.expiresAt).slice(11, 16)} UTC.</p></div><button className="icon-btn" onClick={() => setIssued(null)}><X size={18} /></button></div>
+      <div style={{ padding: '0 18px 18px', display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+        <code style={{ fontSize: '20px', letterSpacing: '.08em', background: '#f1f5f9', padding: '10px 14px', borderRadius: '10px' }}>{issued.code}</code>
+        <button className="secondary-btn" onClick={() => navigator.clipboard && navigator.clipboard.writeText(issued.code)}>Copy</button>
+        <span className="ask-hint" style={{ margin: 0 }}>It cannot be shown again. Issue a new one if it is lost.</span>
+      </div>
+    </section>}
+    {issued && issued.error && <p className="ask-error" style={{ margin: '0 0 12px' }}><AlertCircle size={15} /> {issued.error}</p>}
+    <section className="panel full-panel">
+      <div className="panel-head"><div><h3>People</h3><p>{state.users.length} members</p></div><button className="secondary-btn" onClick={load}><RefreshCw size={15} /> Refresh</button></div>
+      {state.error && <p className="ask-error" style={{ margin: '0 18px 12px' }}><AlertCircle size={15} /> {state.error}</p>}
+      {state.loading && !state.users.length && <p style={{ padding: '0 18px 18px', color: '#64748b' }}>Reading members…</p>}
+      {state.users.length > 0 && <div className="table-wrap"><table><thead><tr><th>Person</th><th>Role</th><th>Status</th><th>Last sign-in</th><th></th></tr></thead><tbody>
+        {state.users.map(u => <tr key={u.userId}>
+          <td><div className="product-cell"><div className="product-thumb"><UserRound size={17} /></div><div><b>{u.displayName}</b><small>{u.email}</small></div></div></td>
+          <td>{u.role}</td>
+          <td><span className={`status ${u.isActive ? 'good' : 'danger'}`}>{u.isActive ? 'Active' : 'Inactive'}</span></td>
+          <td>{u.lastLoginAt ? day(u.lastLoginAt) : 'Never'}</td>
+          <td>{isOwner && u.isActive && <button className="text-btn" disabled={busyId === u.userId} onClick={() => issue(u)}>{busyId === u.userId ? 'Issuing…' : 'Reset password'} <ArrowUpRight size={14} /></button>}</td>
+        </tr>)}
+      </tbody></table></div>}
+    </section>
+  </>;
+}
+
 // ---------------------------------------------------------------- app
 function App() {
   const [session, setSession] = useState(readSession());
@@ -669,7 +753,7 @@ function App() {
 
   const asOf = day(health?.asOfDate) || '—';
   const canManage = ['Owner', 'OperationsManager', 'WarehouseManager'].includes(session?.user?.role);
-  const titles = { overview: 'Overview', inventory: 'Inventory', warehouses: 'Warehouses', orders: 'Replenishment', slow: 'Slow moving', excess: 'Excess stock', import: 'Import data', insights: 'Wasel AI Assistant' };
+  const titles = { overview: 'Overview', inventory: 'Inventory', warehouses: 'Warehouses', team: 'Team', orders: 'Replenishment', slow: 'Slow moving', excess: 'Excess stock', import: 'Import data', insights: 'Wasel AI Assistant' };
 
   const totals = useMemo(() => {
     const warehouses = health?.warehouses || [];
@@ -760,6 +844,7 @@ function App() {
   const body = page === 'overview' ? <Overview />
     : page === 'inventory' ? <InventoryPage token={token} onUnauthorized={onUnauthorized} query={query} canManage={canManage} />
     : page === 'warehouses' ? <WarehousesPage token={token} onUnauthorized={onUnauthorized} canManage={canManage} />
+    : page === 'team' ? <TeamPage token={token} onUnauthorized={onUnauthorized} session={session} />
     : page === 'orders' ? <Orders />
     : page === 'slow' ? <SlowMoving />
     : page === 'excess' ? <ExcessStock />
