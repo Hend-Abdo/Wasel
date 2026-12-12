@@ -143,6 +143,14 @@ check "the owner can deactivate a member" 200 "$(code -X POST "$BASE/api/auth/us
 check "a deactivated member cannot sign in" 403 "$(code -X POST "$BASE/api/auth/login" -H 'Content-Type: application/json' -d "{\"email\":\"$NEWMAIL\",\"password\":\"MemberPass!2026\"}")"
 check "the owner can reactivate a member" 200 "$(code -X POST "$BASE/api/auth/users/$NEWID/activate" -H "$AUTH")"
 check "the reactivated member can sign in" 200 "$(code -X POST "$BASE/api/auth/login" -H 'Content-Type: application/json' -d "{\"email\":\"$NEWMAIL\",\"password\":\"MemberPass!2026\"}")"
+check "the owner can change a member's role" 200 "$(code -X POST "$BASE/api/auth/users/$NEWID/role" -H "$AUTH" -H 'Content-Type: application/json' -d '{"role":"WarehouseManager"}')"
+check "the new role is listed" "WarehouseManager" "$(code "$BASE/api/auth/users" -H "$AUTH" >/dev/null; jqv ".users[] | select(.userId==$NEWID) | .role")"
+MEID=$(code "$BASE/api/auth/me" -H "$AUTH" >/dev/null; jqv .user.userId)
+check "the owner cannot change their own role" 400 "$(code -X POST "$BASE/api/auth/users/$MEID/role" -H "$AUTH" -H 'Content-Type: application/json' -d '{"role":"SalesSupervisor"}')"
+check "the import account cannot be deactivated" 400 "$(code -X POST "$BASE/api/auth/users/$(code "$BASE/api/auth/users" -H "$AUTH" >/dev/null; jqv '.users[] | select(.email=="system@wasel.local") | .userId')/deactivate" -H "$AUTH")"
+check "reactivating hands back a one-time code" "true" "$(code -X POST "$BASE/api/auth/users/$NEWID/activate" -H "$AUTH" >/dev/null; jqv '.code != null')"
+check "the owner can remove a test member" 200 "$(code -X DELETE "$BASE/api/auth/users/$NEWID" -H "$AUTH")"
+check "a removed member cannot sign in" 403 "$(code -X POST "$BASE/api/auth/login" -H 'Content-Type: application/json' -d "{\"email\":\"$NEWMAIL\",\"password\":\"MemberPass!2026\"}")"
 
 echo "== tenant isolation =="
 OTHER="tenant$STAMP@other.example"
