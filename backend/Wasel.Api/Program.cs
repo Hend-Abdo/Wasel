@@ -15,15 +15,27 @@ builder.Services.AddCors(options =>
               .AllowAnyMethod());
 });
 
-// SQL Server is the target. The connection string comes from configuration or the environment,
-// so a laptop and a hosted instance only differ by one value.
-var connectionString = builder.Configuration.GetConnectionString("Wasel")
-    ?? Environment.GetEnvironmentVariable("WASEL_CONNECTION")
-    ?? "Server=(localdb)\\MSSQLLocalDB;Database=Wasel;Trusted_Connection=True;TrustServerCertificate=True";
+// Two providers, one model. PostgreSQL is the engine this build is proven on and the default;
+// SQL Server stays available for a laptop with LocalDB. The connection string comes from
+// configuration or the environment, so the machine and a hosted instance differ by one value.
+var provider = Environment.GetEnvironmentVariable("WASEL_PROVIDER")
+    ?? builder.Configuration.GetValue("Database:Provider", "Postgres")
+    ?? "Postgres";
+var connectionString = Environment.GetEnvironmentVariable("WASEL_CONNECTION")
+    ?? builder.Configuration.GetConnectionString("Wasel")
+    ?? "Host=localhost;Port=5432;Database=wasel;Username=wasel;Password=wasel";
 
-builder.Services.AddDbContext<WaselDbContext>(options => options.UseSqlServer(connectionString));
+builder.Services.AddDbContext<WaselDbContext>(options =>
+{
+    if (string.Equals(provider, "SqlServer", StringComparison.OrdinalIgnoreCase))
+        options.UseSqlServer(connectionString);
+    else
+        options.UseNpgsql(connectionString);
+});
 builder.Services.AddScoped<ImportService>();
 builder.Services.AddScoped<StockHealthQuery>();
+builder.Services.AddScoped<StockoutRiskQuery>();
+builder.Services.AddScoped<ReplenishmentQuery>();
 
 var app = builder.Build();
 
@@ -39,13 +51,19 @@ if (app.Environment.IsDevelopment())
     app.UseSwaggerUI();
 }
 
-app.MapGet("/api/health", () => Results.Ok(new
+app.MapGet("/api/health", async (WaselDbContext db) =>
 {
-    status = "ok",
-    application = "Wasel API",
-    version = "0.2.0",
-    note = "Starter API. The database schema and the CSV import pipeline exist; business modules are next."
-}));
+    var canConnect = await db.Database.CanConnectAsync();
+    return Results.Ok(new
+    {
+        status = "ok",
+        application = "Wasel API",
+        version = "0.3.0",
+        provider = db.Database.ProviderName,
+        databaseReachable = canConnect,
+        note = "Reads the Wasel database. Endpoints: /api/imports, /api/stock-health, /api/stockout-risk, /api/replenishment."
+    });
+});
 
 // Authentication is not wired yet (Q15), so the demo tenant is a configuration value rather than a claim.
 // It is never read from the request body or the URL.
@@ -75,10 +93,28 @@ app.MapGet("/api/imports", async (WaselDbContext db) =>
     return Results.Ok(batches);
 });
 
-app.MapGet("/api/stock-health", async (StockHealthQuery query, DateTime? asOf, int? days) =>
+app.MapGet("/api/stock-health", async (WaselDbContext db, StockHealthQuery query, DateTime? asOf, int? days) =>
 {
+    db.TenantCompanyId = demoCompanyId;
     var date = asOf ?? DateTime.UtcNow.Date;
     var result = await query.RunAsync(demoCompanyId, date, days ?? 90);
+    return Results.Ok(result);
+});
+
+app.MapGet("/api/stockout-risk", async (WaselDbContext db, StockoutRiskQuery query, DateTime? asOf, int? days, int? take) =>
+{
+    db.TenantCompanyId = demoCompanyId;
+    var date = asOf ?? DateTime.UtcNow.Date;
+    var result = await query.RunAsync(demoCompanyId, date, days ?? 92, take ?? 50);
+    return Results.Ok(result);
+});
+
+app.MapGet("/api/replenishment", async (WaselDbContext db, ReplenishmentQuery query, DateTime? asOf, int? days,
+    int? targetCoverDays, int? take) =>
+{
+    db.TenantCompanyId = demoCompanyId;
+    var date = asOf ?? DateTime.UtcNow.Date;
+    var result = await query.RunAsync(demoCompanyId, date, days ?? 92, targetCoverDays ?? 30, take ?? 50);
     return Results.Ok(result);
 });
 
