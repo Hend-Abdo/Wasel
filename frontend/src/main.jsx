@@ -18,9 +18,9 @@ const nav = [
   {id:'overview',label:'Overview',icon:LayoutDashboard},
   {id:'inventory',label:'Inventory',icon:Boxes},
   {id:'orders',label:'Replenishment',icon:ClipboardList},
-  {id:'customers',label:'Customers',icon:Users},
+  {id:'slow',label:'Slow moving',icon:Clock3},
+  {id:'excess',label:'Excess stock',icon:Package},
   {id:'import',label:'Import',icon:Upload},
-  {id:'receivables',label:'Receivables',icon:Wallet},
 ];
 const pageTitles = {...Object.fromEntries(nav.map(n=>[n.id,n.label])), insights:'Wasel AI Assistant'};
 
@@ -36,27 +36,40 @@ const RISK = {
   ok:       { label: 'Healthy',      tone: 'good' },
   no_sales: { label: 'No recent sale', tone: 'info' },
 };
+const SLOW = {
+  no_sales: { label: 'No sales',  tone: 'danger' },
+  slow:     { label: 'Slow',      tone: 'warning' },
+  watch:    { label: 'On watch',  tone: 'info' },
+  moving:   { label: 'Moving',    tone: 'good' },
+};
+const EXCESS = {
+  severe: { label: 'Severe', tone: 'danger' },
+  excess: { label: 'Excess', tone: 'warning' },
+};
 const PRIORITY = {
   urgent: { label: 'Urgent', tone: 'danger' },
   soon:   { label: 'Soon',   tone: 'warning' },
   plan:   { label: 'Plan',   tone: 'info' },
 };
 
-/** Loads the three read endpoints the dashboard needs, and keeps their loading and error state. */
+/** Loads the read endpoints the dashboard needs, and keeps their loading and error state. */
 function useDashboard() {
-  const [state, setState] = useState({ loading: true, error: null, health: null, risk: null, replenishment: null });
+  const empty = { loading: true, error: null, health: null, risk: null, replenishment: null, slow: null, excess: null };
+  const [state, setState] = useState(empty);
 
   const load = useCallback(async () => {
     setState(s => ({ ...s, loading: true, error: null }));
     try {
-      const [health, risk, replenishment] = await Promise.all([
+      const [health, risk, replenishment, slow, excess] = await Promise.all([
         fetch(`${API}/api/stock-health?asOf=${AS_OF}&days=${DAYS}`).then(r => r.ok ? r.json() : Promise.reject(new Error(`stock-health ${r.status}`))),
         fetch(`${API}/api/stockout-risk?asOf=${AS_OF}&days=${DAYS}&take=200`).then(r => r.ok ? r.json() : Promise.reject(new Error(`stockout-risk ${r.status}`))),
         fetch(`${API}/api/replenishment?asOf=${AS_OF}&days=${DAYS}&take=200`).then(r => r.ok ? r.json() : Promise.reject(new Error(`replenishment ${r.status}`))),
+        fetch(`${API}/api/slow-moving?asOf=${AS_OF}&days=${DAYS}&take=200`).then(r => r.ok ? r.json() : Promise.reject(new Error(`slow-moving ${r.status}`))),
+        fetch(`${API}/api/excess-stock?asOf=${AS_OF}&days=${DAYS}&take=200`).then(r => r.ok ? r.json() : Promise.reject(new Error(`excess-stock ${r.status}`))),
       ]);
-      setState({ loading: false, error: null, health, risk, replenishment });
+      setState({ loading: false, error: null, health, risk, replenishment, slow, excess });
     } catch (error) {
-      setState({ loading: false, error: error.message || String(error), health: null, risk: null, replenishment: null });
+      setState({ loading: false, error: error.message || String(error), health: null, risk: null, replenishment: null, slow: null, excess: null });
     }
   }, []);
 
@@ -98,7 +111,7 @@ function App(){
   const [mobileOpen,setMobileOpen] = useState(false);
   const [query,setQuery] = useState('');
   const [showAlerts,setShowAlerts] = useState(false);
-  const { loading, error, health, risk, replenishment, reload } = useDashboard();
+  const { loading, error, health, risk, replenishment, slow, excess, reload } = useDashboard();
   const title = pageTitles[page] || pageTitles.overview;
 
   const totals = useMemo(()=>{
@@ -127,6 +140,18 @@ function App(){
     return q ? rows.filter(r=>`${r.productName} ${r.sku} ${r.warehouseName} ${r.supplierName||''}`.toLowerCase().includes(q)) : rows;
   },[replenishment,query]);
 
+  const slowRows = useMemo(()=>{
+    const rows = slow?.items || [];
+    const q = query.trim().toLowerCase();
+    return q ? rows.filter(r=>`${r.productName} ${r.sku} ${r.warehouseName} ${r.category||''}`.toLowerCase().includes(q)) : rows;
+  },[slow,query]);
+
+  const excessRows = useMemo(()=>{
+    const rows = excess?.items || [];
+    const q = query.trim().toLowerCase();
+    return q ? rows.filter(r=>`${r.productName} ${r.sku} ${r.warehouseName} ${r.category||''}`.toLowerCase().includes(q)) : rows;
+  },[excess,query]);
+
   const alerts = useMemo(()=>{
     if (loading) return [];
     if (error) return ['The dashboard cannot reach the API.'];
@@ -143,6 +168,34 @@ function App(){
 
   const ReplenTable = ({rows})=><div className="table-wrap"><table><thead><tr><th>Item</th><th>Warehouse</th><th>On hand</th><th>Order</th><th>Value</th><th>Priority</th></tr></thead><tbody>{rows.map(r=><tr key={`${r.warehouseCode}-${r.sku}`}><td><div className="product-cell"><div className="product-thumb"><Package size={17}/></div><div><b>{r.productName}</b><small>{r.sku} · {r.supplierName || 'No supplier recorded'}</small></div></div></td><td>{r.warehouseName}</td><td><b>{num(r.onHand)}</b> units</td><td><b>{num(r.recommendedQty)}</b> units</td><td><b>{money(r.orderValue)}</b></td><td><span className={`status ${(PRIORITY[r.priority]||PRIORITY.plan).tone}`}>{(PRIORITY[r.priority]||PRIORITY.plan).label}</span></td></tr>)}</tbody></table></div>;
 
+  const SlowTable = ({rows})=><div className="table-wrap"><table><thead><tr><th>Item</th><th>Warehouse</th><th>On hand</th><th>Sold in {slow?.windowDays || DAYS} d</th><th>Days of cover</th><th>Last sale</th><th>Stock value</th><th>Status</th></tr></thead><tbody>{rows.map(r=><tr key={`${r.warehouseCode}-${r.sku}`}><td><div className="product-cell"><div className="product-thumb"><Package size={17}/></div><div><b>{r.productName}</b><small>{r.sku} · {r.category || 'Uncategorised'}</small></div></div></td><td>{r.warehouseName}</td><td><b>{num(r.onHand)}</b> units</td><td>{num(r.unitsSoldInWindow)} units</td><td>{r.daysOfCover === null ? '—' : `${num(r.daysOfCover,1)} d`}</td><td>{r.lastSaleDate ? `${r.daysSinceLastSale} d before snapshot` : 'Never in period'}</td><td><b>{money(r.stockValue)}</b></td><td><span className={`status ${(SLOW[r.status]||SLOW.watch).tone}`}>{(SLOW[r.status]||SLOW.watch).label}</span></td></tr>)}</tbody></table></div>;
+
+  const ExcessTable = ({rows})=><div className="table-wrap"><table><thead><tr><th>Item</th><th>Warehouse</th><th>On hand</th><th>Daily sales</th><th>Days of cover</th><th>Excess units</th><th>Excess value</th><th>Status</th></tr></thead><tbody>{rows.map(r=><tr key={`${r.warehouseCode}-${r.sku}`}><td><div className="product-cell"><div className="product-thumb"><Package size={17}/></div><div><b>{r.productName}</b><small>{r.sku} · {r.category || 'Uncategorised'}</small></div></div></td><td>{r.warehouseName}</td><td><b>{num(r.onHand)}</b> units</td><td>{num(r.avgDailySales,2)} / day</td><td>{num(r.daysOfCover,1)} d</td><td><b>{num(r.excessUnits)}</b> units</td><td><b>{money(r.excessValue)}</b></td><td><span className={`status ${(EXCESS[r.status]||EXCESS.excess).tone}`}>{(EXCESS[r.status]||EXCESS.excess).label}</span></td></tr>)}</tbody></table></div>;
+
+  const SlowMoving = ()=> <StatusBlock loading={loading} error={error} onRetry={reload}>
+    <div className="welcome-row"><div><div className="eyebrow"><span className="live-dot"/> Live from PostgreSQL <span className="sample-tag">Snapshot {AS_OF}</span></div><h2>Slow-moving stock</h2><p>Stock that is not selling, and the money tied up in it. Slow means more than {slow?.slowCoverDays || 180} days of cover at the recent sales rate.</p></div></div>
+    <div className="metrics-grid">
+      <Metric label="No sale in window" value={num(slow?.countsByStatus?.no_sales || 0)} note={`${DAYS}-day window`} sub="pairs" icon={Clock3} kind="down"/>
+      <Metric label="Slow" value={num(slow?.countsByStatus?.slow || 0)} note={`over ${slow?.slowCoverDays || 180} days cover`} sub="pairs" icon={Package} kind="down"/>
+      <Metric label="On watch" value={num(slow?.countsByStatus?.watch || 0)} note="approaching the limit" sub="pairs" icon={AlertTriangle} kind="down"/>
+      <Metric label="Capital tied up" value={money(slow?.valueInSlowItems || 0)} note="no-sale and slow pairs" sub="at cost" icon={Wallet}/>
+    </div>
+    <section className="panel full-panel"><div className="panel-head"><div><h3>What is not moving</h3><p>Largest holdings first. {num(slow?.pairsWithStock || 0)} pairs have stock on the snapshot date.</p></div><button className="primary-btn" onClick={reload}>Refresh</button></div><SlowTable rows={slowRows}/></section>
+    <p className="rule-note">{slow?.rule || ''}</p>
+  </StatusBlock>;
+
+  const ExcessStock = ()=> <StatusBlock loading={loading} error={error} onRetry={reload}>
+    <div className="welcome-row"><div><div className="eyebrow"><span className="live-dot"/> Live from PostgreSQL <span className="sample-tag">Snapshot {AS_OF}</span></div><h2>Excess stock</h2><p>Stock beyond what the sales rate justifies: the units above {excess?.targetCoverDays || 90} days of cover, and what they cost.</p></div></div>
+    <div className="metrics-grid">
+      <Metric label="Pairs over target" value={num(excess?.pairsOverTarget || 0)} note={`above ${excess?.targetCoverDays || 90} days cover`} sub="pairs" icon={Package} kind="down"/>
+      <Metric label="Severe" value={num(excess?.countsByStatus?.severe || 0)} note="over 3x target cover" sub="pairs" icon={AlertTriangle} kind="down"/>
+      <Metric label="Excess units" value={num(excess?.totalExcessUnits || 0)} note="beyond the sales rate" sub="units" icon={Boxes}/>
+      <Metric label="Excess value" value={money(excess?.totalExcessValue || 0)} note="capital on the shelf" sub="at cost" icon={Wallet}/>
+    </div>
+    <section className="panel full-panel"><div className="panel-head"><div><h3>Where stock is piled up</h3><p>Largest excess value first. Pairs that sold nothing are in Slow moving.</p></div><button className="primary-btn" onClick={reload}>Refresh</button></div><ExcessTable rows={excessRows}/></section>
+    <p className="rule-note">{excess?.rule || ''}</p>
+  </StatusBlock>;
+
   const Overview = ()=> <StatusBlock loading={loading} error={error} onRetry={reload}>
     <div className="welcome-row"><div><div className="eyebrow"><span className="live-dot"/> Live from PostgreSQL <span className="sample-tag">Snapshot {AS_OF}</span></div><h2>Good morning, Hend</h2><p>Stock as of {AS_OF}, with sales from the last {DAYS} days.</p></div><div className="period-select"><BarChart3 size={16}/><span style={{padding:'6px 4px'}}>{health?.warehouses?.length || 0} warehouses</span></div></div>
     <div className="metrics-grid">
@@ -156,7 +209,7 @@ function App(){
       <section className="panel ai-panel"><div className="ai-heading"><div className="ai-symbol"><Sparkles size={19}/></div><div><h3>Wasel signals</h3><p>Read from the imported data</p></div><span className="ai-label">LIVE</span></div>
         <div className="insight critical"><div className="insight-icon"><AlertTriangle size={17}/></div><div><b>{riskRows[0] ? `${riskRows[0].productName} may run out` : 'No stockout risk found'}</b><p>{riskRows[0] ? `${riskRows[0].warehouseName} holds ${num(riskRows[0].onHand)} units, about ${num(riskRows[0].daysOfCover,1)} days at the recent sales rate, against a ${riskRows[0].leadTimeDays}-day lead time.` : 'Every stocked pair covers its lead time.'}</p><small>{riskRows[0] ? `${riskRows[0].sku} · ${(RISK[riskRows[0].risk]||RISK.ok).label}` : ''}</small></div></div>
         <div className="insight opportunity"><div className="insight-icon"><TrendingUp size={17}/></div><div><b>{replRows[0] ? `Order ${num(replRows[0].recommendedQty)} units of ${replRows[0].productName}` : 'Nothing to order'}</b><p>{replRows[0] ? `${replRows[0].warehouseName} would reach ${replenishment?.targetCoverDays || 30} days of cover; the line is worth ${money(replRows[0].orderValue)}.` : 'Stock covers the target cover days.'}</p><small>{replRows[0] ? `${replRows[0].sku} · ${(PRIORITY[replRows[0].priority]||PRIORITY.plan).label}` : ''}</small></div></div>
-        <button className="ai-button" onClick={()=>setPage('insights')}>Explore insights <ArrowUpRight size={16}/></button><div className="ai-disclaimer">Figures are calculated by SQL from the imported snapshot and sales file. No AI model is connected.</div></section>
+        <button className="ai-button" onClick={()=>setPage('insights')}>Explore insights <ArrowUpRight size={16}/></button><div className="ai-disclaimer">Figures are calculated by SQL from the imported snapshot and sales file. The assistant explains them; connect a model key for written analysis.</div></section>
     </div>
     <section className="panel orders-panel"><div className="panel-head"><div><h3>Replenishment suggestions</h3><p>What to order, how much, and what it costs</p></div><button className="text-btn" onClick={()=>setPage('orders')}>View all lines <ArrowUpRight size={15}/></button></div><ReplenTable rows={replRows.slice(0,3)}/><div style={{padding:'0 18px 16px',display:'flex',justifyContent:'flex-end'}}><a className="secondary-btn" href={`${API}/api/replenishment/export?asOf=${AS_OF}&days=${DAYS}&targetCoverDays=${replenishment?.targetCoverDays || 30}`} download>Download review CSV</a></div></section>
   </StatusBlock>;
@@ -283,6 +336,6 @@ function App(){
     </section>;
   };
 
-  return <div className="app-shell"><Sidebar page={page} setPage={setPage} mobileOpen={mobileOpen} setMobileOpen={setMobileOpen} alerts={needReview}/>{mobileOpen&&<div className="scrim" onClick={()=>setMobileOpen(false)}/>}<main className="main-content"><Header title={title} query={query} setQuery={setQuery} showAlerts={showAlerts} setShowAlerts={setShowAlerts} setMobileOpen={setMobileOpen} alertCount={alerts.length} alerts={alerts}/><div className="content">{page==='overview'?<Overview/>:page==='inventory'?<Inventory/>:page==='orders'?<Orders/>:page==='import'?<ImportPage/>:page==='insights'?<Assistant/>:<Placeholder kind={page}/>}<footer>© 2026 Wasel · Distribution Intelligence Platform <span>Reads the PostgreSQL database</span></footer></div></main></div>
+  return <div className="app-shell"><Sidebar page={page} setPage={setPage} mobileOpen={mobileOpen} setMobileOpen={setMobileOpen} alerts={needReview}/>{mobileOpen&&<div className="scrim" onClick={()=>setMobileOpen(false)}/>}<main className="main-content"><Header title={title} query={query} setQuery={setQuery} showAlerts={showAlerts} setShowAlerts={setShowAlerts} setMobileOpen={setMobileOpen} alertCount={alerts.length} alerts={alerts}/><div className="content">{page==='overview'?<Overview/>:page==='inventory'?<Inventory/>:page==='slow'?<SlowMoving/>:page==='excess'?<ExcessStock/>:page==='orders'?<Orders/>:page==='import'?<ImportPage/>:page==='insights'?<Assistant/>:<Placeholder kind={page}/>}<footer>© 2026 Wasel · Distribution Intelligence Platform <span>Reads the PostgreSQL database</span></footer></div></main></div>
 }
 createRoot(document.getElementById('root')).render(<App/>);
