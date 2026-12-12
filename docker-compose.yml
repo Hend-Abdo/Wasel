@@ -1,0 +1,24 @@
+# Wasel's database: PostgreSQL 16, the engine the schema, the migration and the import were proven on.
+# Start it with "docker compose up -d", then run "dotnet ef database update" and the import as described
+# in README.md. The credentials match the default connection string in
+# backend/Wasel.Api/appsettings.json, so nothing else needs configuring for local work.
+services:
+  db:
+    image: postgres:16
+    container_name: wasel-db
+    environment:
+      POSTGRES_DB: wasel
+      POSTGRES_USER: wasel
+      POSTGRES_PASSWORD: wasel
+    ports:
+      - "5432:5432"
+    volumes:
+      - wasel-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U wasel -d wasel"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  wasel-pgdata:
