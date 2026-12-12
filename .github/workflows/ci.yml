@@ -4,7 +4,7 @@ on:
   pull_request:
   push:
     branches:
-      - chore/fix-project-structure
+      - main
 
 permissions:
   contents: read
