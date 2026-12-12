@@ -123,10 +123,10 @@ public sealed class SlowMovingQuery
                 pair.Last?.Date, daysSince, status, value));
         }
 
+        // Biggest holding first, whatever its status: a buyer starts with the money, not the label.
         var items = rows
             .Where(r => r.Status is "no_sales" or "slow" or "watch")
-            .OrderBy(r => r.Status switch { "no_sales" => 0, "slow" => 1, _ => 2 })
-            .ThenByDescending(r => r.StockValue)
+            .OrderByDescending(r => r.StockValue)
             .ThenBy(r => r.DaysOfCover ?? decimal.MaxValue)
             .Take(take)
             .ToList();
