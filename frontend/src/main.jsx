@@ -227,14 +227,62 @@ function App(){
     </section>;
   };
 
-  const Insights = ()=> <StatusBlock loading={loading} error={error} onRetry={reload}>
-    <section className="panel full-panel"><div className="panel-head"><div><h3>Wasel AI Assistant</h3><p>Risks and recommendations calculated from the database</p></div><span className="sample-tag">Rules, not AI</span></div>
-    <div className="ai-intro"><div className="ai-symbol large"><BrainCircuit size={28}/></div><div><h2>Clearer decisions from your own figures</h2><p>Each signal below comes from a SQL query over the imported stock snapshot and sales file, with the rule stated so you can check it.</p></div></div>
-    <div className="recommendation"><div className="rec-top"><span className="status danger">Stock risk</span><small>{riskRows[0]?.sku || 'No item'}</small></div><h3>{riskRows[0] ? `${riskRows[0].productName} at ${riskRows[0].warehouseName}` : 'No stockout risk in this snapshot'}</h3><p>{riskRows[0] ? `${num(riskRows[0].onHand)} units on hand, ${num(riskRows[0].avgDailySales,2)} units sold per day over ${DAYS} days, so about ${num(riskRows[0].daysOfCover,1)} days of cover against a ${riskRows[0].leadTimeDays}-day lead time.` : ''}</p><p style={{color:'#64748b'}}>{risk?.rule}</p></div>
-    <div className="recommendation"><div className="rec-top"><span className="status warning">Replenishment</span><small>{replRows[0]?.sku || 'No line'}</small></div><h3>{replRows[0] ? `Order ${num(replRows[0].recommendedQty)} units of ${replRows[0].productName}` : 'Nothing to order'}</h3><p>{replenishment?.rule}</p></div>
-    <div className="ai-disclaimer">No AI model is connected. These are deterministic calculations over {num(risk?.pairsWithStock)} stocked pairs and {num(health?.warehouses?.length)} warehouses.</div></section>
-  </StatusBlock>;
+  const Assistant = ()=>{
+    const [question,setQuestion] = useState('');
+    const [asked,setAsked] = useState(null);
+    const [answer,setAnswer] = useState(null);
+    const [busy,setBusy] = useState(false);
+    const [failure,setFailure] = useState(null);
 
-  return <div className="app-shell"><Sidebar page={page} setPage={setPage} mobileOpen={mobileOpen} setMobileOpen={setMobileOpen} alerts={needReview}/>{mobileOpen&&<div className="scrim" onClick={()=>setMobileOpen(false)}/>}<main className="main-content"><Header title={title} query={query} setQuery={setQuery} showAlerts={showAlerts} setShowAlerts={setShowAlerts} setMobileOpen={setMobileOpen} alertCount={alerts.length} alerts={alerts}/><div className="content">{page==='overview'?<Overview/>:page==='inventory'?<Inventory/>:page==='orders'?<Orders/>:page==='import'?<ImportPage/>:page==='insights'?<Insights/>:<Placeholder kind={page}/>}<footer>© 2026 Wasel · Distribution Intelligence Platform <span>Reads the PostgreSQL database</span></footer></div></main></div>
+    const ask = async (text) => {
+      const q = (text ?? question).trim();
+      if (!q) return;
+      setBusy(true); setFailure(null); setAsked(q);
+      try {
+        const response = await fetch(`${API}/api/assistant/ask?asOf=${AS_OF}&days=${DAYS}&targetCoverDays=30`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question: q })
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+        setAnswer(data);
+      } catch (error) {
+        setFailure(error.message || String(error));
+        setAnswer(null);
+      } finally {
+        setBusy(false);
+      }
+    };
+
+    const suggestions = ['Which products will run out first?', 'What should I order?', 'What is the stock value on hand?'];
+    return <section className="panel full-panel">
+      <div className="panel-head"><div><h3>Wasel AI Assistant</h3><p>Answers calculated from the database, not from a model's memory</p></div><span className="sample-tag">No model configured</span></div>
+      <div style={{padding:'0 18px 18px'}}>
+        <div style={{display:'flex',gap:'8px',marginBottom:'10px'}}>
+          <input value={question} onChange={e=>setQuestion(e.target.value)} onKeyDown={e=>{if(e.key==='Enter')ask()}}
+                 placeholder="Ask about stockouts, what to order, or the stock value…"
+                 style={{flex:1,padding:'10px 12px',border:'1px solid #e2e8f0',borderRadius:'8px',font:'inherit'}}/>
+          <button className="primary-btn" disabled={busy||!question.trim()} onClick={()=>ask()}>{busy?'Thinking…':'Ask'}</button>
+        </div>
+        <div style={{display:'flex',gap:'8px',flexWrap:'wrap',marginBottom:'16px'}}>
+          {suggestions.map(q=><button key={q} className="filter-chip" onClick={()=>{setQuestion(q);ask(q)}}>{q}</button>)}
+        </div>
+        {failure && <div style={{color:'#b91c1c',marginBottom:'12px'}}><AlertCircle size={16}/> {failure}</div>}
+        {asked && !answer && !failure && <p style={{color:'#64748b'}}>Running the tool for “{asked}”…</p>}
+        {answer && <div className="recommendation">
+          <div className="rec-top"><span className="status info">Tool: {answer.tool}</span><small>{answer.model}</small></div>
+          <h3>{asked}</h3>
+          <p style={{fontSize:'15px',lineHeight:'1.55'}}>{answer.answer}</p>
+          <div style={{marginTop:'12px'}}>
+            <b style={{fontSize:'13px'}}>Figures the tool returned</b>
+            <ul style={{margin:'6px 0 0 18px',fontSize:'13px',color:'#334155'}}>{answer.facts.map((f,i)=><li key={i}>{f}</li>)}</ul>
+          </div>
+          <div className="ai-disclaimer">Source: {answer.source}. No model is connected in this build, so the assistant chooses one of three tools and writes the sentence around the figures that tool returned.</div>
+        </div>}
+        {!answer && !asked && <p style={{color:'#64748b',fontSize:'13px'}}>Pick a question above or type your own. Every number comes from /api/stock-health, /api/stockout-risk or /api/replenishment.</p>}
+      </div>
+    </section>;
+  };
+
+  return <div className="app-shell"><Sidebar page={page} setPage={setPage} mobileOpen={mobileOpen} setMobileOpen={setMobileOpen} alerts={needReview}/>{mobileOpen&&<div className="scrim" onClick={()=>setMobileOpen(false)}/>}<main className="main-content"><Header title={title} query={query} setQuery={setQuery} showAlerts={showAlerts} setShowAlerts={setShowAlerts} setMobileOpen={setMobileOpen} alertCount={alerts.length} alerts={alerts}/><div className="content">{page==='overview'?<Overview/>:page==='inventory'?<Inventory/>:page==='orders'?<Orders/>:page==='import'?<ImportPage/>:page==='insights'?<Assistant/>:<Placeholder kind={page}/>}<footer>© 2026 Wasel · Distribution Intelligence Platform <span>Reads the PostgreSQL database</span></footer></div></main></div>
 }
 createRoot(document.getElementById('root')).render(<App/>);
