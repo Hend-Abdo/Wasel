@@ -16,7 +16,7 @@ Wasel is an early-stage AI-assisted operations platform for Egyptian wholesale a
 
 ## Current milestone
 
-The frontend is a prototype using clearly labeled sample data; it does not call the API yet. The API now reads a real PostgreSQL database: the schema, the EF Core migration and the CSV import pipeline work, and four endpoints return figures calculated from the imported data. Authentication, the recommendation engine and the AI assistant are not built. The demo dataset is generated (see [`data/DERIVATION.md`](data/DERIVATION.md)), so nothing here is a real company's data. Do not use these figures for business decisions.
+The frontend is a prototype using clearly labelled sample data; it does not call the API yet. The API now reads a real PostgreSQL database: the schema, the EF Core migration and the CSV import pipeline work, and four endpoints return figures calculated from the imported data. Authentication, the recommendation engine and the AI assistant are not built. The demo dataset is generated (see [`data/DERIVATION.md`](data/DERIVATION.md)), so nothing here is a real company's data. Do not use these figures for business decisions.
 
 ## Run the frontend
 
@@ -56,7 +56,7 @@ There is no `launchSettings.json` or URL configuration, so the API listens on `h
 curl http://localhost:5000/api/health
 ```
 
-Swagger UI is only enabled when `SPPNETCORE_ENVIRONMENT` is `Development`; the project has no `launchSettings.json`, so set it yourself if you need Swagger, for example `ASPNETCORE_ENVIRONMENT=Development dotnet run` (macOS/Linux). To check that the project compiles:
+Swagger UI is only enabled when `ASPNETCORE_ENVIRONMENT` is `Development`; the project has no `launchSettings.json`, so set it yourself if you need Swagger, for example `ASPNETCORE_ENVIRONMENT=Development dotnet run` (macOS/Linux). To check that the project compiles:
 
 ```bash
 dotnet build
@@ -131,7 +131,7 @@ set one of these and restart the API:
 | `Assistant:Model` | `WASEL_LLM_MODEL` | `gpt-4.1-mini` |
 | `Assistant:ApiKey` | `WASEL_LLM_API_KEY` | your provider key |
 
-Any provider that speaks the OpenI chat-completions shape works the same way: OpenAI, Azure OpenAI,
+Any provider that speaks the OpenAI chat-completions shape works the same way: OpenAI, Azure OpenAI,
 OpenRouter, Groq, Together, Mistral, or a local Ollama or vLLM endpoint. The client is in
 `backend/Wasel.Api/Assistant/LanguageModelClient.cs`; it sends the tool definitions, runs whichever tool
 the model asks for, and sends the result back. If the provider fails, the assistant falls back to the
@@ -226,3 +226,4 @@ detail, all five CSV exports, duplicate-import refusal, role enforcement, and cr
 cd backend/Wasel.Api.Tests && dotnet test
 ```
 35 xunit tests, no database needed: the password hasher (a correct password verifies, a wrong one never does, two hashes of the same password differ, a malformed stored hash fails closed) and the assistant router (which tool each English and Arabic question maps to, and which tool wins when a question fits two). The HTTP checks in `scripts/verify-api.sh` cover the parts that need a live database.
+
