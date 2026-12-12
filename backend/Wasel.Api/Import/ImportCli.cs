@@ -93,6 +93,10 @@ public static class ImportCli
             PrintReport(report);
         }
 
+        // Freshly written tables have no statistics, which made the first stock health query slow.
+        if (db.Database.IsNpgsql())
+            await db.Database.ExecuteSqlRawAsync("ANALYZE");
+
         if (options.TryGetValue("asof", out var asOfText))
         {
             var asOf = DateTime.Parse(asOfText, CultureInfo.InvariantCulture);
