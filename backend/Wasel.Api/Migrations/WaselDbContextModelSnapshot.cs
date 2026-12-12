@@ -2,8 +2,8 @@
 using System;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
-using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
+using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 using Wasel.Api.Data;
 
 #nullable disable
@@ -18,30 +18,30 @@ namespace Wasel.Api.Migrations
 #pragma warning disable 612, 618
             modelBuilder
                 .HasAnnotation("ProductVersion", "8.0.11")
-                .HasAnnotation("Relational:MaxIdentifierLength", 128);
+                .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
-            SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
+            NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
             modelBuilder.Entity("Wasel.Api.Domain.AppUser", b =>
                 {
                     b.Property<int>("UserId")
                         .ValueGeneratedOnAdd()
-                        .HasColumnType("int");
+                        .HasColumnType("integer");
 
-                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("UserId"));
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("UserId"));
 
                     b.Property<DateTime>("CreatedAt")
-                        .HasColumnType("datetime2");
+                        .HasColumnType("timestamp without time zone");
 
                     b.Property<string>("DisplayName")
                         .IsRequired()
                         .HasMaxLength(150)
-                        .HasColumnType("nvarchar(150)");
+                        .HasColumnType("character varying(150)");
 
                     b.Property<string>("Email")
                         .IsRequired()
                         .HasMaxLength(256)
-                        .HasColumnType("nvarchar(256)");
+                        .HasColumnType("character varying(256)");
 
                     b.Property<short>("FailedLoginCount")
                         .ValueGeneratedOnAdd()
@@ -50,31 +50,30 @@ namespace Wasel.Api.Migrations
 
                     b.Property<bool>("IsActive")
                         .ValueGeneratedOnAdd()
-                        .HasColumnType("bit")
+                        .HasColumnType("boolean")
                         .HasDefaultValue(true);
 
                     b.Property<DateTime?>("LastLoginAt")
-                        .HasColumnType("datetime2");
+                        .HasColumnType("timestamp without time zone");
 
                     b.Property<DateTime?>("LockoutEndAt")
-                        .HasColumnType("datetime2");
+                        .HasColumnType("timestamp without time zone");
 
                     b.Property<string>("PasswordHash")
                         .HasMaxLength(512)
-                        .HasColumnType("nvarchar(512)");
+                        .HasColumnType("character varying(512)");
 
                     b.Property<byte[]>("RowVersion")
                         .IsConcurrencyToken()
                         .IsRequired()
-                        .ValueGeneratedOnAddOrUpdate()
-                        .HasColumnType("rowversion");
+                        .HasColumnType("bytea");
 
                     b.HasKey("UserId");
 
                     b.HasIndex("Email")
                         .IsUnique();
 
-                    b.ToTable("AppUser", "dbo");
+                    b.ToTable("AppUser", (string)null);
                 });
 
             modelBuilder.Entity("Wasel.Api.Domain.AuditLog", b =>
@@ -83,42 +82,42 @@ namespace Wasel.Api.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("bigint");
 
-                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("AuditLogId"));
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("AuditLogId"));
 
                     b.Property<string>("ActorType")
                         .IsRequired()
                         .HasColumnType("varchar(30)");
 
                     b.Property<int?>("ActorUserId")
-                        .HasColumnType("int");
+                        .HasColumnType("integer");
 
                     b.Property<int?>("CompanyId")
-                        .HasColumnType("int");
+                        .HasColumnType("integer");
 
                     b.Property<Guid?>("CorrelationId")
-                        .HasColumnType("uniqueidentifier");
+                        .HasColumnType("uuid");
 
                     b.Property<string>("DetailsJson")
-                        .HasColumnType("nvarchar(max)");
+                        .HasColumnType("text");
 
                     b.Property<long?>("EntityId")
                         .HasColumnType("bigint");
 
                     b.Property<string>("EntityType")
                         .HasMaxLength(40)
-                        .HasColumnType("nvarchar(40)");
+                        .HasColumnType("character varying(40)");
 
                     b.Property<string>("EventType")
                         .IsRequired()
                         .HasMaxLength(60)
-                        .HasColumnType("nvarchar(60)");
+                        .HasColumnType("character varying(60)");
 
                     b.Property<string>("IpAddress")
                         .HasMaxLength(45)
-                        .HasColumnType("nvarchar(45)");
+                        .HasColumnType("character varying(45)");
 
                     b.Property<DateTime>("OccurredAt")
-                        .HasColumnType("datetime2");
+                        .HasColumnType("timestamp without time zone");
 
                     b.HasKey("AuditLogId");
 
@@ -128,11 +127,11 @@ namespace Wasel.Api.Migrations
 
                     b.HasIndex("CompanyId", "EntityType", "EntityId", "OccurredAt");
 
-                    b.ToTable("AuditLog", "dbo", t =>
+                    b.ToTable("AuditLog", null, t =>
                         {
-                            t.HasCheckConstraint("CK_AuditLog_ActorType", "ActorType IN ('User','System','AI')");
+                            t.HasCheckConstraint("CK_AuditLog_ActorType", "\"ActorType\" IN ('User','System','AI')");
 
-                            t.HasCheckConstraint("CK_AuditLog_Details", "DetailsJson IS NULL OR ISJSON(DetailsJson) = 1");
+                            t.HasCheckConstraint("CK_AuditLog_Details", "\"DetailsJson\" IS NULL OR pg_input_is_valid(\"DetailsJson\", 'json')");
                         });
                 });
 
@@ -140,12 +139,12 @@ namespace Wasel.Api.Migrations
                 {
                     b.Property<int>("CompanyId")
                         .ValueGeneratedOnAdd()
-                        .HasColumnType("int");
+                        .HasColumnType("integer");
 
-                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("CompanyId"));
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("CompanyId"));
 
                     b.Property<DateTime>("CreatedAt")
-                        .HasColumnType("datetime2");
+                        .HasColumnType("timestamp without time zone");
 
                     b.Property<string>("CurrencyCode")
                         .IsRequired()
@@ -158,51 +157,50 @@ namespace Wasel.Api.Migrations
 
                     b.Property<bool>("IsActive")
                         .ValueGeneratedOnAdd()
-                        .HasColumnType("bit")
+                        .HasColumnType("boolean")
                         .HasDefaultValue(true);
 
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(200)
-                        .HasColumnType("nvarchar(200)");
+                        .HasColumnType("character varying(200)");
 
                     b.Property<byte[]>("RowVersion")
                         .IsConcurrencyToken()
                         .IsRequired()
-                        .ValueGeneratedOnAddOrUpdate()
-                        .HasColumnType("rowversion");
+                        .HasColumnType("bytea");
 
                     b.Property<string>("TimeZoneId")
                         .IsRequired()
                         .ValueGeneratedOnAdd()
                         .HasMaxLength(64)
-                        .HasColumnType("nvarchar(64)")
+                        .HasColumnType("character varying(64)")
                         .HasDefaultValue("Africa/Cairo");
 
                     b.HasKey("CompanyId");
 
-                    b.ToTable("Company", "dbo", t =>
+                    b.ToTable("Company", null, t =>
                         {
-                            t.HasCheckConstraint("CK_Company_CurrencyCode", "CurrencyCode NOT LIKE '%[^A-Z]%' AND LEN(CurrencyCode) = 3");
+                            t.HasCheckConstraint("CK_Company_CurrencyCode", "\"CurrencyCode\" ~ '^[A-Z]{3}$'");
 
-                            t.HasCheckConstraint("CK_Company_DefaultLeadTimeDays", "DefaultLeadTimeDays IS NULL OR DefaultLeadTimeDays BETWEEN 0 AND 365");
+                            t.HasCheckConstraint("CK_Company_DefaultLeadTimeDays", "\"DefaultLeadTimeDays\" IS NULL OR \"DefaultLeadTimeDays\" BETWEEN 0 AND 365");
                         });
                 });
 
             modelBuilder.Entity("Wasel.Api.Domain.CompanyUser", b =>
                 {
                     b.Property<int>("CompanyId")
-                        .HasColumnType("int");
+                        .HasColumnType("integer");
 
                     b.Property<int>("UserId")
-                        .HasColumnType("int");
+                        .HasColumnType("integer");
 
                     b.Property<DateTime>("CreatedAt")
-                        .HasColumnType("datetime2");
+                        .HasColumnType("timestamp without time zone");
 
                     b.Property<bool>("IsActive")
                         .ValueGeneratedOnAdd()
-                        .HasColumnType("bit")
+                        .HasColumnType("boolean")
                         .HasDefaultValue(true);
 
                     b.Property<string>("Role")
@@ -213,7 +211,7 @@ namespace Wasel.Api.Migrations
 
                     b.HasIndex("UserId");
 
-                    b.ToTable("CompanyUser", "dbo");
+                    b.ToTable("CompanyUser", (string)null);
                 });
 
             modelBuilder.Entity("Wasel.Api.Domain.ImportBatch", b =>
@@ -222,28 +220,28 @@ namespace Wasel.Api.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("bigint");
 
-                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("ImportBatchId"));
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("ImportBatchId"));
 
                     b.Property<DateTime?>("CommittedAt")
-                        .HasColumnType("datetime2");
+                        .HasColumnType("timestamp without time zone");
 
                     b.Property<int?>("CommittedByUserId")
-                        .HasColumnType("int");
+                        .HasColumnType("integer");
 
                     b.Property<int>("CompanyId")
-                        .HasColumnType("int");
+                        .HasColumnType("integer");
 
                     b.Property<int>("ErrorRows")
-                        .HasColumnType("int");
+                        .HasColumnType("integer");
 
                     b.Property<string>("FileName")
                         .IsRequired()
                         .HasMaxLength(260)
-                        .HasColumnType("nvarchar(260)");
+                        .HasColumnType("character varying(260)");
 
                     b.Property<byte[]>("FileSha256")
                         .IsRequired()
-                        .HasColumnType("binary(32)");
+                        .HasColumnType("bytea");
 
                     b.Property<long>("FileSizeBytes")
                         .HasColumnType("bigint");
@@ -253,29 +251,28 @@ namespace Wasel.Api.Migrations
                         .HasColumnType("varchar(30)");
 
                     b.Property<DateTime?>("PeriodEnd")
-                        .HasColumnType("datetime2");
+                        .HasColumnType("timestamp without time zone");
 
                     b.Property<DateTime?>("PeriodStart")
-                        .HasColumnType("datetime2");
+                        .HasColumnType("timestamp without time zone");
 
                     b.Property<long?>("ReplacesImportBatchId")
                         .HasColumnType("bigint");
 
                     b.Property<string>("RevertReason")
                         .HasMaxLength(500)
-                        .HasColumnType("nvarchar(500)");
+                        .HasColumnType("character varying(500)");
 
                     b.Property<DateTime?>("RevertedAt")
-                        .HasColumnType("datetime2");
+                        .HasColumnType("timestamp without time zone");
 
                     b.Property<int?>("RevertedByUserId")
-                        .HasColumnType("int");
+                        .HasColumnType("integer");
 
                     b.Property<byte[]>("RowVersion")
                         .IsConcurrencyToken()
                         .IsRequired()
-                        .ValueGeneratedOnAddOrUpdate()
-                        .HasColumnType("rowversion");
+                        .HasColumnType("bytea");
 
                     b.Property<string>("SourceFormat")
                         .IsRequired()
@@ -286,19 +283,19 @@ namespace Wasel.Api.Migrations
                         .HasColumnType("varchar(30)");
 
                     b.Property<int>("TotalRows")
-                        .HasColumnType("int");
+                        .HasColumnType("integer");
 
                     b.Property<DateTime>("UploadedAt")
-                        .HasColumnType("datetime2");
+                        .HasColumnType("timestamp without time zone");
 
                     b.Property<int>("UploadedByUserId")
-                        .HasColumnType("int");
+                        .HasColumnType("integer");
 
                     b.Property<int>("ValidRows")
-                        .HasColumnType("int");
+                        .HasColumnType("integer");
 
                     b.Property<int>("WarningRows")
-                        .HasColumnType("int");
+                        .HasColumnType("integer");
 
                     b.HasKey("ImportBatchId");
 
@@ -306,21 +303,21 @@ namespace Wasel.Api.Migrations
 
                     b.HasIndex("CompanyId", "ImportType", "FileSha256")
                         .IsUnique()
-                        .HasFilter("[Status] IN ('Uploaded','Validated','Committed')");
+                        .HasFilter("\"Status\" IN ('Uploaded','Validated','Committed')");
 
                     b.HasIndex("CompanyId", "ImportType", "UploadedAt");
 
-                    b.ToTable("ImportBatch", "dbo", t =>
+                    b.ToTable("ImportBatch", null, t =>
                         {
-                            t.HasCheckConstraint("CK_ImportBatch_CommitColumns", "(CommittedByUserId IS NULL AND CommittedAt IS NULL) OR (CommittedByUserId IS NOT NULL AND CommittedAt IS NOT NULL)");
+                            t.HasCheckConstraint("CK_ImportBatch_CommitColumns", "(\"CommittedByUserId\" IS NULL AND \"CommittedAt\" IS NULL) OR (\"CommittedByUserId\" IS NOT NULL AND \"CommittedAt\" IS NOT NULL)");
 
-                            t.HasCheckConstraint("CK_ImportBatch_ImportType", "ImportType IN ('Stock','Sales')");
+                            t.HasCheckConstraint("CK_ImportBatch_ImportType", "\"ImportType\" IN ('Stock','Sales')");
 
-                            t.HasCheckConstraint("CK_ImportBatch_Period", "PeriodStart IS NULL OR PeriodEnd IS NULL OR PeriodStart <= PeriodEnd");
+                            t.HasCheckConstraint("CK_ImportBatch_Period", "\"PeriodStart\" IS NULL OR \"PeriodEnd\" IS NULL OR \"PeriodStart\" <= \"PeriodEnd\"");
 
-                            t.HasCheckConstraint("CK_ImportBatch_SourceFormat", "SourceFormat IN ('CSV','XLSX')");
+                            t.HasCheckConstraint("CK_ImportBatch_SourceFormat", "\"SourceFormat\" IN ('CSV','XLSX')");
 
-                            t.HasCheckConstraint("CK_ImportBatch_Status", "Status IN ('Uploaded','Validated','Committed','Discarded','Failed','Superseded','Reverted')");
+                            t.HasCheckConstraint("CK_ImportBatch_Status", "\"Status\" IN ('Uploaded','Validated','Committed','Discarded','Failed','Superseded','Reverted')");
                         });
                 });
 
@@ -330,26 +327,26 @@ namespace Wasel.Api.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("bigint");
 
-                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("ImportRowId"));
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("ImportRowId"));
 
                     b.Property<int>("CompanyId")
-                        .HasColumnType("int");
+                        .HasColumnType("integer");
 
                     b.Property<long>("ImportBatchId")
                         .HasColumnType("bigint");
 
                     b.Property<string>("ParsedData")
-                        .HasColumnType("nvarchar(max)");
+                        .HasColumnType("text");
 
                     b.Property<string>("RawData")
                         .IsRequired()
-                        .HasColumnType("nvarchar(max)");
+                        .HasColumnType("text");
 
                     b.Property<byte[]>("RowHash")
-                        .HasColumnType("binary(32)");
+                        .HasColumnType("bytea");
 
                     b.Property<int>("RowNumber")
-                        .HasColumnType("int");
+                        .HasColumnType("integer");
 
                     b.Property<string>("Status")
                         .IsRequired()
@@ -366,13 +363,13 @@ namespace Wasel.Api.Migrations
 
                     b.HasIndex("ImportBatchId", "Status");
 
-                    b.ToTable("ImportRow", "dbo", t =>
+                    b.ToTable("ImportRow", null, t =>
                         {
-                            t.HasCheckConstraint("CK_ImportRow_ParsedData", "ParsedData IS NULL OR ISJSON(ParsedData) = 1");
+                            t.HasCheckConstraint("CK_ImportRow_ParsedData", "\"ParsedData\" IS NULL OR pg_input_is_valid(\"ParsedData\", 'json')");
 
-                            t.HasCheckConstraint("CK_ImportRow_RawData", "ISJSON(RawData) = 1");
+                            t.HasCheckConstraint("CK_ImportRow_RawData", "pg_input_is_valid(\"RawData\", 'json')");
 
-                            t.HasCheckConstraint("CK_ImportRow_Status", "Status IN ('Pending','Valid','Warning','Error')");
+                            t.HasCheckConstraint("CK_ImportRow_Status", "\"Status\" IN ('Pending','Valid','Warning','Error')");
                         });
                 });
 
@@ -382,22 +379,22 @@ namespace Wasel.Api.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("bigint");
 
-                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("ImportRowIssueId"));
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("ImportRowIssueId"));
 
                     b.Property<string>("Code")
                         .IsRequired()
                         .HasMaxLength(50)
-                        .HasColumnType("nvarchar(50)");
+                        .HasColumnType("character varying(50)");
 
                     b.Property<int>("CompanyId")
-                        .HasColumnType("int");
+                        .HasColumnType("integer");
 
                     b.Property<DateTime>("CreatedAt")
-                        .HasColumnType("datetime2");
+                        .HasColumnType("timestamp without time zone");
 
                     b.Property<string>("FieldName")
                         .HasMaxLength(60)
-                        .HasColumnType("nvarchar(60)");
+                        .HasColumnType("character varying(60)");
 
                     b.Property<long>("ImportBatchId")
                         .HasColumnType("bigint");
@@ -408,11 +405,11 @@ namespace Wasel.Api.Migrations
                     b.Property<string>("Message")
                         .IsRequired()
                         .HasMaxLength(500)
-                        .HasColumnType("nvarchar(500)");
+                        .HasColumnType("character varying(500)");
 
                     b.Property<string>("OriginalValue")
                         .HasMaxLength(200)
-                        .HasColumnType("nvarchar(200)");
+                        .HasColumnType("character varying(200)");
 
                     b.Property<string>("Severity")
                         .IsRequired()
@@ -424,9 +421,9 @@ namespace Wasel.Api.Migrations
 
                     b.HasIndex("ImportBatchId", "Severity", "Code");
 
-                    b.ToTable("ImportRowIssue", "dbo", t =>
+                    b.ToTable("ImportRowIssue", null, t =>
                         {
-                            t.HasCheckConstraint("CK_ImportRowIssue_Severity", "Severity IN ('Error','Warning','Info')");
+                            t.HasCheckConstraint("CK_ImportRowIssue_Severity", "\"Severity\" IN ('Error','Warning','Info')");
                         });
                 });
 
@@ -434,30 +431,30 @@ namespace Wasel.Api.Migrations
                 {
                     b.Property<int>("ProductId")
                         .ValueGeneratedOnAdd()
-                        .HasColumnType("int");
+                        .HasColumnType("integer");
 
-                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("ProductId"));
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("ProductId"));
 
                     b.Property<string>("Barcode")
                         .HasMaxLength(50)
-                        .HasColumnType("nvarchar(50)");
+                        .HasColumnType("character varying(50)");
 
                     b.Property<string>("Category")
                         .HasMaxLength(100)
-                        .HasColumnType("nvarchar(100)");
+                        .HasColumnType("character varying(100)");
 
                     b.Property<int>("CompanyId")
-                        .HasColumnType("int");
+                        .HasColumnType("integer");
 
                     b.Property<DateTime>("CreatedAt")
-                        .HasColumnType("datetime2");
+                        .HasColumnType("timestamp without time zone");
 
                     b.Property<long?>("CreatedByImportBatchId")
                         .HasColumnType("bigint");
 
                     b.Property<bool>("IsActive")
                         .ValueGeneratedOnAdd()
-                        .HasColumnType("bit")
+                        .HasColumnType("boolean")
                         .HasDefaultValue(true);
 
                     b.Property<short?>("LeadTimeDays")
@@ -466,44 +463,43 @@ namespace Wasel.Api.Migrations
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(200)
-                        .HasColumnType("nvarchar(200)");
+                        .HasColumnType("character varying(200)");
 
                     b.Property<string>("PreferredSupplierName")
                         .HasMaxLength(200)
-                        .HasColumnType("nvarchar(200)");
+                        .HasColumnType("character varying(200)");
 
                     b.Property<byte[]>("RowVersion")
                         .IsConcurrencyToken()
                         .IsRequired()
-                        .ValueGeneratedOnAddOrUpdate()
-                        .HasColumnType("rowversion");
+                        .HasColumnType("bytea");
 
                     b.Property<string>("Sku")
                         .IsRequired()
                         .HasMaxLength(50)
-                        .HasColumnType("nvarchar(50)");
+                        .HasColumnType("character varying(50)");
 
                     b.Property<string>("UnitOfMeasure")
                         .IsRequired()
                         .HasMaxLength(30)
-                        .HasColumnType("nvarchar(30)");
+                        .HasColumnType("character varying(30)");
 
                     b.Property<DateTime?>("UpdatedAt")
-                        .HasColumnType("datetime2");
+                        .HasColumnType("timestamp without time zone");
 
                     b.HasKey("ProductId");
 
                     b.HasIndex("CreatedByImportBatchId");
 
                     b.HasIndex("CompanyId", "Barcode")
-                        .HasFilter("[Barcode] IS NOT NULL");
+                        .HasFilter("\"Barcode\" IS NOT NULL");
 
                     b.HasIndex("CompanyId", "Sku")
                         .IsUnique();
 
-                    b.ToTable("Product", "dbo", t =>
+                    b.ToTable("Product", null, t =>
                         {
-                            t.HasCheckConstraint("CK_Product_LeadTimeDays", "LeadTimeDays IS NULL OR LeadTimeDays BETWEEN 0 AND 365");
+                            t.HasCheckConstraint("CK_Product_LeadTimeDays", "\"LeadTimeDays\" IS NULL OR \"LeadTimeDays\" BETWEEN 0 AND 365");
                         });
                 });
 
@@ -513,47 +509,46 @@ namespace Wasel.Api.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("bigint");
 
-                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("RecommendationId"));
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("RecommendationId"));
 
                     b.Property<string>("CalculationVersion")
                         .IsRequired()
                         .HasMaxLength(20)
-                        .HasColumnType("nvarchar(20)");
+                        .HasColumnType("character varying(20)");
 
                     b.Property<int>("CompanyId")
-                        .HasColumnType("int");
+                        .HasColumnType("integer");
 
                     b.Property<DateTime?>("DecidedAt")
-                        .HasColumnType("datetime2");
+                        .HasColumnType("timestamp without time zone");
 
                     b.Property<int?>("DecidedByUserId")
-                        .HasColumnType("int");
+                        .HasColumnType("integer");
 
                     b.Property<string>("DecisionNote")
                         .HasMaxLength(500)
-                        .HasColumnType("nvarchar(500)");
+                        .HasColumnType("character varying(500)");
 
                     b.Property<DateTime>("GeneratedAt")
-                        .HasColumnType("datetime2");
+                        .HasColumnType("timestamp without time zone");
 
                     b.Property<int?>("GeneratedByUserId")
-                        .HasColumnType("int");
+                        .HasColumnType("integer");
 
                     b.Property<int>("ItemsFlagged")
-                        .HasColumnType("int");
+                        .HasColumnType("integer");
 
                     b.Property<string>("ParametersJson")
                         .IsRequired()
-                        .HasColumnType("nvarchar(max)");
+                        .HasColumnType("text");
 
                     b.Property<int>("ProductsAnalyzed")
-                        .HasColumnType("int");
+                        .HasColumnType("integer");
 
                     b.Property<byte[]>("RowVersion")
                         .IsConcurrencyToken()
                         .IsRequired()
-                        .ValueGeneratedOnAddOrUpdate()
-                        .HasColumnType("rowversion");
+                        .HasColumnType("bytea");
 
                     b.Property<DateTime>("SalesWindowEnd")
                         .HasColumnType("date");
@@ -577,15 +572,13 @@ namespace Wasel.Api.Migrations
 
                     b.HasIndex("CompanyId", "GeneratedAt");
 
-                    b.ToTable("Recommendation", "dbo", t =>
+                    b.ToTable("Recommendation", null, t =>
                         {
-                            t.HasCheckConstraint("CK_Recommendation_Decided", "(Status NOT IN ('Approved','Rejected')) OR (DecidedByUserId IS NOT NULL AND DecidedAt IS NOT NULL)");
+                            t.HasCheckConstraint("CK_Recommendation_Decided", "(\"Status\" NOT IN ('Approved','Rejected')) OR (\"DecidedByUserId\" IS NOT NULL AND \"DecidedAt\" IS NOT NULL)");
 
-                            t.HasCheckConstraint("CK_Recommendation_Parameters", "ISJSON(ParametersJson) = 1");
+                            t.HasCheckConstraint("CK_Recommendation_Status", "\"Status\" IN ('Draft','Approved','Rejected','Superseded')");
 
-                            t.HasCheckConstraint("CK_Recommendation_Status", "Status IN ('Draft','Approved','Rejected','Superseded')");
-
-                            t.HasCheckConstraint("CK_Recommendation_Window", "SalesWindowStart <= SalesWindowEnd");
+                            t.HasCheckConstraint("CK_Recommendation_Window", "\"SalesWindowStart\" <= \"SalesWindowEnd\"");
                         });
                 });
 
@@ -598,7 +591,7 @@ namespace Wasel.Api.Migrations
                         .HasColumnType("bigint");
 
                     b.Property<int>("CompanyId")
-                        .HasColumnType("int");
+                        .HasColumnType("integer");
 
                     b.HasKey("RecommendationId", "ImportBatchId");
 
@@ -606,7 +599,7 @@ namespace Wasel.Api.Migrations
 
                     b.HasIndex("CompanyId", "RecommendationId");
 
-                    b.ToTable("RecommendationInputBatch", "dbo");
+                    b.ToTable("RecommendationInputBatch", (string)null);
                 });
 
             modelBuilder.Entity("Wasel.Api.Domain.RecommendationItem", b =>
@@ -615,56 +608,56 @@ namespace Wasel.Api.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("bigint");
 
-                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("RecommendationItemId"));
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("RecommendationItemId"));
 
                     b.Property<decimal?>("ApprovedQuantity")
                         .HasPrecision(18, 3)
-                        .HasColumnType("decimal(18,3)");
+                        .HasColumnType("numeric(18,3)");
 
                     b.Property<decimal?>("AvgDailySales")
                         .HasPrecision(18, 6)
-                        .HasColumnType("decimal(18,6)");
+                        .HasColumnType("numeric(18,6)");
 
                     b.Property<string>("CalculationTraceJson")
                         .IsRequired()
-                        .HasColumnType("nvarchar(max)");
+                        .HasColumnType("text");
 
                     b.Property<int>("CompanyId")
-                        .HasColumnType("int");
+                        .HasColumnType("integer");
 
                     b.Property<string>("ConfidenceLevel")
                         .HasColumnType("varchar(30)");
 
                     b.Property<decimal?>("DaysOfCover")
                         .HasPrecision(10, 2)
-                        .HasColumnType("decimal(10,2)");
+                        .HasColumnType("numeric(10,2)");
 
                     b.Property<DateTime?>("DecidedAt")
-                        .HasColumnType("datetime2");
+                        .HasColumnType("timestamp without time zone");
 
                     b.Property<int?>("DecidedByUserId")
-                        .HasColumnType("int");
+                        .HasColumnType("integer");
 
                     b.Property<string>("DecisionNote")
                         .HasMaxLength(500)
-                        .HasColumnType("nvarchar(500)");
+                        .HasColumnType("character varying(500)");
 
                     b.Property<string>("DecisionStatus")
                         .IsRequired()
                         .HasColumnType("varchar(30)");
 
                     b.Property<DateTime?>("ExplanationGeneratedAt")
-                        .HasColumnType("datetime2");
+                        .HasColumnType("timestamp without time zone");
 
                     b.Property<string>("ExplanationModel")
                         .HasMaxLength(100)
-                        .HasColumnType("nvarchar(100)");
+                        .HasColumnType("character varying(100)");
 
                     b.Property<string>("ExplanationSource")
                         .HasColumnType("varchar(30)");
 
                     b.Property<string>("ExplanationText")
-                        .HasColumnType("nvarchar(max)");
+                        .HasColumnType("text");
 
                     b.Property<string>("FindingType")
                         .IsRequired()
@@ -675,52 +668,51 @@ namespace Wasel.Api.Migrations
 
                     b.Property<string>("LeadTimeSource")
                         .HasMaxLength(15)
-                        .HasColumnType("nvarchar(15)");
+                        .HasColumnType("character varying(15)");
 
                     b.Property<string>("LimitationsText")
                         .HasMaxLength(500)
-                        .HasColumnType("nvarchar(500)");
+                        .HasColumnType("character varying(500)");
 
                     b.Property<int>("ProductId")
-                        .HasColumnType("int");
+                        .HasColumnType("integer");
 
                     b.Property<decimal>("QuantityOnHand")
                         .HasPrecision(18, 3)
-                        .HasColumnType("decimal(18,3)");
+                        .HasColumnType("numeric(18,3)");
 
                     b.Property<decimal?>("QuantityOnOrder")
                         .HasPrecision(18, 3)
-                        .HasColumnType("decimal(18,3)");
+                        .HasColumnType("numeric(18,3)");
 
                     b.Property<long>("RecommendationId")
                         .HasColumnType("bigint");
 
                     b.Property<decimal?>("ReorderPointQty")
                         .HasPrecision(18, 3)
-                        .HasColumnType("decimal(18,3)");
+                        .HasColumnType("numeric(18,3)");
 
                     b.Property<byte[]>("RowVersion")
                         .IsConcurrencyToken()
                         .IsRequired()
-                        .ValueGeneratedOnAddOrUpdate()
-                        .HasColumnType("rowversion");
+                        .HasColumnType("bytea");
 
                     b.Property<decimal>("SalesQtyInWindow")
                         .HasPrecision(18, 3)
-                        .HasColumnType("decimal(18,3)");
+                        .HasColumnType("numeric(18,3)");
 
                     b.Property<int>("SalesRecordCount")
-                        .HasColumnType("int");
+                        .HasColumnType("integer");
 
                     b.Property<long>("StockSnapshotId")
                         .HasColumnType("bigint");
 
                     b.Property<decimal?>("SuggestedOrderQty")
                         .HasPrecision(18, 3)
-                        .HasColumnType("decimal(18,3)");
+                        .HasColumnType("numeric(18,3)");
 
                     b.Property<int>("WarehouseId")
-                        .HasColumnType("int");
+                        .HasColumnType("integer");
 
                     b.HasKey("RecommendationItemId");
 
@@ -735,23 +727,21 @@ namespace Wasel.Api.Migrations
                     b.HasIndex("RecommendationId", "WarehouseId", "ProductId")
                         .IsUnique();
 
-                    b.ToTable("RecommendationItem", "dbo", t =>
+                    b.ToTable("RecommendationItem", null, t =>
                         {
-                            t.HasCheckConstraint("CK_RecommendationItem_ApprovedQuantity", "ApprovedQuantity IS NULL OR ApprovedQuantity >= 0");
+                            t.HasCheckConstraint("CK_RecommendationItem_ApprovedQuantity", "\"ApprovedQuantity\" IS NULL OR \"ApprovedQuantity\" >= 0");
 
-                            t.HasCheckConstraint("CK_RecommendationItem_Confidence", "ConfidenceLevel IS NULL OR ConfidenceLevel IN ('High','Medium','Low')");
+                            t.HasCheckConstraint("CK_RecommendationItem_Confidence", "\"ConfidenceLevel\" IS NULL OR \"ConfidenceLevel\" IN ('High','Medium','Low')");
 
-                            t.HasCheckConstraint("CK_RecommendationItem_Decision", "DecisionStatus IN ('Pending','Accepted','Modified','Rejected')");
+                            t.HasCheckConstraint("CK_RecommendationItem_Decision", "\"DecisionStatus\" IN ('Pending','Accepted','Modified','Rejected')");
 
-                            t.HasCheckConstraint("CK_RecommendationItem_ExplanationSource", "ExplanationSource IS NULL OR ExplanationSource IN ('Template','AI')");
+                            t.HasCheckConstraint("CK_RecommendationItem_ExplanationSource", "\"ExplanationSource\" IS NULL OR \"ExplanationSource\" IN ('Template','AI')");
 
-                            t.HasCheckConstraint("CK_RecommendationItem_FindingType", "FindingType IN ('StockoutRisk','Overstock','SlowMover','InsufficientData')");
+                            t.HasCheckConstraint("CK_RecommendationItem_FindingType", "\"FindingType\" IN ('StockoutRisk','Overstock','SlowMover','InsufficientData')");
 
-                            t.HasCheckConstraint("CK_RecommendationItem_LeadTimeSource", "LeadTimeSource IS NULL OR LeadTimeSource IN ('Product','CompanyDefault')");
+                            t.HasCheckConstraint("CK_RecommendationItem_LeadTimeSource", "\"LeadTimeSource\" IS NULL OR \"LeadTimeSource\" IN ('Product','CompanyDefault')");
 
-                            t.HasCheckConstraint("CK_RecommendationItem_SuggestedOrderQty", "SuggestedOrderQty IS NULL OR SuggestedOrderQty >= 0");
-
-                            t.HasCheckConstraint("CK_RecommendationItem_Trace", "ISJSON(CalculationTraceJson) = 1");
+                            t.HasCheckConstraint("CK_RecommendationItem_SuggestedOrderQty", "\"SuggestedOrderQty\" IS NULL OR \"SuggestedOrderQty\" >= 0");
                         });
                 });
 
@@ -761,17 +751,17 @@ namespace Wasel.Api.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("bigint");
 
-                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("SalesRecordId"));
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("SalesRecordId"));
 
                     b.Property<int>("CompanyId")
-                        .HasColumnType("int");
+                        .HasColumnType("integer");
 
                     b.Property<DateTime>("CreatedAt")
-                        .HasColumnType("datetime2");
+                        .HasColumnType("timestamp without time zone");
 
                     b.Property<string>("DocumentNumber")
                         .HasMaxLength(50)
-                        .HasColumnType("nvarchar(50)");
+                        .HasColumnType("character varying(50)");
 
                     b.Property<long>("ImportBatchId")
                         .HasColumnType("bigint");
@@ -780,18 +770,18 @@ namespace Wasel.Api.Migrations
                         .HasColumnType("bigint");
 
                     b.Property<int?>("LineNumber")
-                        .HasColumnType("int");
+                        .HasColumnType("integer");
 
                     b.Property<decimal?>("NetAmount")
                         .HasPrecision(18, 2)
-                        .HasColumnType("decimal(18,2)");
+                        .HasColumnType("numeric(18,2)");
 
                     b.Property<int>("ProductId")
-                        .HasColumnType("int");
+                        .HasColumnType("integer");
 
                     b.Property<decimal>("Quantity")
                         .HasPrecision(18, 3)
-                        .HasColumnType("decimal(18,3)");
+                        .HasColumnType("numeric(18,3)");
 
                     b.Property<string>("RecordStatus")
                         .IsRequired()
@@ -801,7 +791,7 @@ namespace Wasel.Api.Migrations
                         .HasColumnType("date");
 
                     b.Property<int>("WarehouseId")
-                        .HasColumnType("int");
+                        .HasColumnType("integer");
 
                     b.HasKey("SalesRecordId");
 
@@ -811,21 +801,19 @@ namespace Wasel.Api.Migrations
                         .IsUnique();
 
                     b.HasIndex("CompanyId", "ProductId", "WarehouseId", "SaleDate")
-                        .HasFilter("[RecordStatus] = 'Active'");
-
-                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("CompanyId", "ProductId", "WarehouseId", "SaleDate"), new[] { "Quantity", "NetAmount" });
+                        .HasFilter("\"RecordStatus\" = 'Active'");
 
                     b.HasIndex("CompanyId", "WarehouseId", "DocumentNumber", "LineNumber")
                         .IsUnique()
-                        .HasFilter("[RecordStatus] = 'Active' AND [DocumentNumber] IS NOT NULL AND [LineNumber] IS NOT NULL");
+                        .HasFilter("\"RecordStatus\" = 'Active' AND \"DocumentNumber\" IS NOT NULL AND \"LineNumber\" IS NOT NULL");
 
-                    b.ToTable("SalesRecord", "dbo", t =>
+                    b.ToTable("SalesRecord", null, t =>
                         {
-                            t.HasCheckConstraint("CK_SalesRecord_LineNumber", "DocumentNumber IS NULL OR LineNumber IS NOT NULL");
+                            t.HasCheckConstraint("CK_SalesRecord_LineNumber", "\"DocumentNumber\" IS NULL OR \"LineNumber\" IS NOT NULL");
 
-                            t.HasCheckConstraint("CK_SalesRecord_Quantity", "Quantity <> 0");
+                            t.HasCheckConstraint("CK_SalesRecord_Quantity", "\"Quantity\" <> 0");
 
-                            t.HasCheckConstraint("CK_SalesRecord_RecordStatus", "RecordStatus IN ('Active','Superseded','Reverted')");
+                            t.HasCheckConstraint("CK_SalesRecord_RecordStatus", "\"RecordStatus\" IN ('Active','Superseded','Reverted')");
                         });
                 });
 
@@ -835,16 +823,16 @@ namespace Wasel.Api.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("bigint");
 
-                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("StockSnapshotId"));
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("StockSnapshotId"));
 
                     b.Property<DateTime>("AsOfDate")
                         .HasColumnType("date");
 
                     b.Property<int>("CompanyId")
-                        .HasColumnType("int");
+                        .HasColumnType("integer");
 
                     b.Property<DateTime>("CreatedAt")
-                        .HasColumnType("datetime2");
+                        .HasColumnType("timestamp without time zone");
 
                     b.Property<long>("ImportBatchId")
                         .HasColumnType("bigint");
@@ -854,18 +842,18 @@ namespace Wasel.Api.Migrations
 
                     b.Property<decimal?>("MinStockQty")
                         .HasPrecision(18, 3)
-                        .HasColumnType("decimal(18,3)");
+                        .HasColumnType("numeric(18,3)");
 
                     b.Property<int>("ProductId")
-                        .HasColumnType("int");
+                        .HasColumnType("integer");
 
                     b.Property<decimal>("QuantityOnHand")
                         .HasPrecision(18, 3)
-                        .HasColumnType("decimal(18,3)");
+                        .HasColumnType("numeric(18,3)");
 
                     b.Property<decimal?>("QuantityOnOrder")
                         .HasPrecision(18, 3)
-                        .HasColumnType("decimal(18,3)");
+                        .HasColumnType("numeric(18,3)");
 
                     b.Property<string>("RecordStatus")
                         .IsRequired()
@@ -873,10 +861,10 @@ namespace Wasel.Api.Migrations
 
                     b.Property<decimal?>("UnitCost")
                         .HasPrecision(18, 4)
-                        .HasColumnType("decimal(18,4)");
+                        .HasColumnType("numeric(18,4)");
 
                     b.Property<int>("WarehouseId")
-                        .HasColumnType("int");
+                        .HasColumnType("integer");
 
                     b.HasKey("StockSnapshotId");
 
@@ -888,23 +876,21 @@ namespace Wasel.Api.Migrations
                         .IsUnique();
 
                     b.HasIndex("CompanyId", "ProductId", "WarehouseId", "AsOfDate")
-                        .HasFilter("[RecordStatus] = 'Active'");
-
-                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("CompanyId", "ProductId", "WarehouseId", "AsOfDate"), new[] { "QuantityOnHand", "QuantityOnOrder" });
+                        .HasFilter("\"RecordStatus\" = 'Active'");
 
                     b.HasIndex("CompanyId", "WarehouseId", "ProductId", "AsOfDate")
                         .IsUnique()
-                        .HasFilter("[RecordStatus] = 'Active'");
+                        .HasFilter("\"RecordStatus\" = 'Active'");
 
-                    b.ToTable("StockSnapshot", "dbo", t =>
+                    b.ToTable("StockSnapshot", null, t =>
                         {
-                            t.HasCheckConstraint("CK_StockSnapshot_MinStockQty", "MinStockQty IS NULL OR MinStockQty >= 0");
+                            t.HasCheckConstraint("CK_StockSnapshot_MinStockQty", "\"MinStockQty\" IS NULL OR \"MinStockQty\" >= 0");
 
-                            t.HasCheckConstraint("CK_StockSnapshot_OnOrder", "QuantityOnOrder IS NULL OR QuantityOnOrder >= 0");
+                            t.HasCheckConstraint("CK_StockSnapshot_OnOrder", "\"QuantityOnOrder\" IS NULL OR \"QuantityOnOrder\" >= 0");
 
-                            t.HasCheckConstraint("CK_StockSnapshot_RecordStatus", "RecordStatus IN ('Active','Superseded','Reverted')");
+                            t.HasCheckConstraint("CK_StockSnapshot_RecordStatus", "\"RecordStatus\" IN ('Active','Superseded','Reverted')");
 
-                            t.HasCheckConstraint("CK_StockSnapshot_UnitCost", "UnitCost IS NULL OR UnitCost >= 0");
+                            t.HasCheckConstraint("CK_StockSnapshot_UnitCost", "\"UnitCost\" IS NULL OR \"UnitCost\" >= 0");
                         });
                 });
 
@@ -912,43 +898,42 @@ namespace Wasel.Api.Migrations
                 {
                     b.Property<int>("WarehouseId")
                         .ValueGeneratedOnAdd()
-                        .HasColumnType("int");
+                        .HasColumnType("integer");
 
-                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("WarehouseId"));
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("WarehouseId"));
 
                     b.Property<string>("Code")
                         .IsRequired()
                         .HasMaxLength(30)
-                        .HasColumnType("nvarchar(30)");
+                        .HasColumnType("character varying(30)");
 
                     b.Property<int>("CompanyId")
-                        .HasColumnType("int");
+                        .HasColumnType("integer");
 
                     b.Property<DateTime>("CreatedAt")
-                        .HasColumnType("datetime2");
+                        .HasColumnType("timestamp without time zone");
 
                     b.Property<bool>("IsActive")
                         .ValueGeneratedOnAdd()
-                        .HasColumnType("bit")
+                        .HasColumnType("boolean")
                         .HasDefaultValue(true);
 
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(150)
-                        .HasColumnType("nvarchar(150)");
+                        .HasColumnType("character varying(150)");
 
                     b.Property<byte[]>("RowVersion")
                         .IsConcurrencyToken()
                         .IsRequired()
-                        .ValueGeneratedOnAddOrUpdate()
-                        .HasColumnType("rowversion");
+                        .HasColumnType("bytea");
 
                     b.HasKey("WarehouseId");
 
                     b.HasIndex("CompanyId", "Code")
                         .IsUnique();
 
-                    b.ToTable("Warehouse", "dbo");
+                    b.ToTable("Warehouse", (string)null);
                 });
 
             modelBuilder.Entity("Wasel.Api.Domain.CompanyUser", b =>
