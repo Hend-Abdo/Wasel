@@ -10,15 +10,19 @@ namespace Wasel.Api.Data;
 /// </summary>
 public class WaselDbContextFactory : IDesignTimeDbContextFactory<WaselDbContext>
 {
+    /// <summary>Same switch as the API: WASEL_PROVIDER=Postgres (default) or SqlServer.</summary>
     public WaselDbContext CreateDbContext(string[] args)
     {
+        var provider = Environment.GetEnvironmentVariable("WASEL_PROVIDER") ?? "Postgres";
         var connectionString = Environment.GetEnvironmentVariable("WASEL_CONNECTION")
-            ?? "Server=(localdb)\\MSSQLLocalDB;Database=Wasel;Trusted_Connection=True;TrustServerCertificate=True";
+            ?? "Host=localhost;Port=5432;Database=wasel;Username=wasel;Password=wasel";
 
-        var options = new DbContextOptionsBuilder<WaselDbContext>()
-            .UseSqlServer(connectionString, o => o.MigrationsAssembly(typeof(WaselDbContext).Assembly.FullName))
-            .Options;
+        var options = new DbContextOptionsBuilder<WaselDbContext>();
+        if (string.Equals(provider, "SqlServer", StringComparison.OrdinalIgnoreCase))
+            options.UseSqlServer(connectionString, o => o.MigrationsAssembly(typeof(WaselDbContext).Assembly.FullName));
+        else
+            options.UseNpgsql(connectionString, o => o.MigrationsAssembly(typeof(WaselDbContext).Assembly.FullName));
 
-        return new WaselDbContext(options);
+        return new WaselDbContext(options.Options);
     }
 }
