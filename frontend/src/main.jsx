@@ -695,10 +695,26 @@ function TeamPage({ token, onUnauthorized, session }) {
     }
   };
 
+  const setRole = async (u, role) => {
+    if (role === u.role) return;
+    setBusyId(u.userId);
+    try {
+      await api(`/api/auth/users/${u.userId}/role`, { token, method: 'POST', body: { role } });
+      await load();
+    } catch (error) {
+      if (error.status === 401) onUnauthorized();
+      setIssued({ error: error.message });
+      await load();
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const setActive = async (u, active) => {
     setBusyId(u.userId);
     try {
-      await api(`/api/auth/users/${u.userId}/${active ? 'activate' : 'deactivate'}`, { token, method: 'POST' });
+      const data = await api(`/api/auth/users/${u.userId}/${active ? 'activate' : 'deactivate'}`, { token, method: 'POST' });
+      if (data && data.code) setIssued({ ...data, displayName: u.displayName });
       await load();
     } catch (error) {
       if (error.status === 401) onUnauthorized();
@@ -770,11 +786,15 @@ function TeamPage({ token, onUnauthorized, session }) {
       {state.users.length > 0 && <div className="table-wrap"><table><thead><tr><th>Person</th><th>Role</th><th>Status</th><th>Last sign-in</th><th></th></tr></thead><tbody>
         {state.users.map(u => <tr key={u.userId}>
           <td><div className="product-cell"><div className="product-thumb"><UserRound size={17} /></div><div><b>{u.displayName}</b><small>{u.email}</small></div></div></td>
-          <td>{u.role}</td>
+          <td>{isOwner && u.userId !== session?.user?.userId && !/^system@/i.test(u.email || '')
+            ? <select value={u.role} disabled={busyId === u.userId} onChange={e => setRole(u, e.target.value)} style={{ fontSize: '12px', padding: '4px 6px' }}>
+                {['Owner', 'OperationsManager', 'WarehouseManager', 'SalesSupervisor'].map(r => <option key={r} value={r}>{r}</option>)}
+              </select>
+            : u.role}</td>
           <td><span className={`status ${u.isActive ? 'good' : 'danger'}`}>{u.isActive ? 'Active' : 'Inactive'}</span></td>
           <td>{u.lastLoginAt ? day(u.lastLoginAt) : 'Never'}</td>
           <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>{isOwner && u.isActive && <button className="text-btn" disabled={busyId === u.userId} onClick={() => issue(u)}>{busyId === u.userId ? 'Issuing…' : 'Reset password'} <ArrowUpRight size={14} /></button>}
-            {isOwner && u.userId !== session?.user?.userId && (u.isActive
+            {isOwner && u.userId !== session?.user?.userId && !/^system@/i.test(u.email || '') && (u.isActive
               ? <button className="text-btn" disabled={busyId === u.userId} onClick={() => setActive(u, false)}>Deactivate</button>
               : <button className="text-btn" disabled={busyId === u.userId} onClick={() => setActive(u, true)}>Reactivate</button>)}</td>
         </tr>)}
