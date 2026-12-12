@@ -32,6 +32,7 @@ public class WaselDbContext : DbContext
     public DbSet<RecommendationInputBatch> RecommendationInputBatches => Set<RecommendationInputBatch>();
     public DbSet<RecommendationItem> RecommendationItems => Set<RecommendationItem>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
+    public DbSet<PasswordReset> PasswordResets => Set<PasswordReset>();
 
     /// <summary>
     /// SQLite has no decimal type and refuses to aggregate decimals in SQL. This conversion is only for
@@ -439,6 +440,18 @@ public class WaselDbContext : DbContext
         });
 
         // ---------- audit ----------
+
+        // A reset code belongs to a user, not to a company, so it has no tenant filter: the endpoints
+        // that touch it are either anonymous (redeeming a code) or owner-only and scoped by membership.
+        b.Entity<PasswordReset>(e =>
+        {
+            e.ToTable("PasswordReset", schema);
+            e.HasKey(x => x.PasswordResetId);
+            e.Property(x => x.CodeHash).HasMaxLength(512).IsRequired();
+            e.Property(x => x.FailedAttempts).HasDefaultValue((short)0);
+            e.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => new { x.UserId, x.ExpiresAt });
+        });
 
         b.Entity<AuditLog>(e =>
         {
