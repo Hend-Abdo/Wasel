@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Microsoft.EntityFrameworkCore;
 using Wasel.Api.Auth;
 using Wasel.Api.Data;
@@ -8,6 +9,8 @@ namespace Wasel.Api.Endpoints;
 public sealed record RegisterRequest(string CompanyName, string Email, string DisplayName, string Password);
 public sealed record LoginRequest(string Email, string Password);
 public sealed record CreateUserRequest(string Email, string DisplayName, string Password, string Role);
+public sealed record ResetPasswordRequest(string Email, string Code, string NewPassword);
+public sealed record ChangePasswordRequest(string CurrentPassword, string NewPassword);
 
 public sealed record UserView(int UserId, string Email, string DisplayName, string Role, bool IsActive, DateTime? LastLoginAt);
 public sealed record SessionView(string Token, DateTime ExpiresAt, UserView User, int CompanyId, string CompanyName);
@@ -227,6 +230,151 @@ public static class AuthEndpoints
             await db.SaveChangesAsync();
             return Results.Ok(new { userId, active = false });
         }).RequireAuthorization("OwnerOnly");
+
+        // ---------------------------------------------------------------- password reset
+        // No email is sent anywhere: an owner issues a one-time code and hands it over themselves. Only
+        // the hash of the code is stored, it expires in 30 minutes, it works once, and five wrong
+        // guesses burn it.
+
+        app.MapPost("/api/auth/users/{userId:int}/reset-code", async (int userId, HttpContext http, WaselDbContext db) =>
+        {
+            var tenant = TenantContext.FromClaims(http.User);
+            if (tenant is null) return Results.Unauthorized();
+            if (!tenant.IsOwner)
+                return Results.Json(new { error = "Only the owner can reset a password." }, statusCode: 403);
+
+            db.TenantCompanyId = tenant.CompanyId;
+            var membership = await db.CompanyUsers.Include(c => c.User)
+                .FirstOrDefaultAsync(c => c.CompanyId == tenant.CompanyId && c.UserId == userId);
+            if (membership?.User is null)
+                return Results.NotFound(new { error = "That person is not in your company." });
+
+            var code = OneTimeCode();
+            var now = DateTime.UtcNow;
+            db.PasswordResets.Add(new PasswordReset
+            {
+                UserId = userId,
+                // Hash the code without its dashes: the person redeeming it may or may not type them.
+                CodeHash = PasswordHasher.Hash(code.Replace("-", string.Empty)),
+                ExpiresAt = now.AddMinutes(30),
+                IssuedByUserId = tenant.UserId,
+                CreatedAt = now
+            });
+            db.AuditLogs.Add(new AuditLog
+            {
+                CompanyId = tenant.CompanyId,
+                ActorType = ActorType.User,
+                ActorUserId = tenant.UserId,
+                EventType = "password.reset.issued",
+                EntityType = "AppUser",
+                EntityId = userId,
+                OccurredAt = now
+            });
+            await db.SaveChangesAsync();
+
+            // The code is returned exactly once, here. It is not stored in clear anywhere.
+            return Results.Ok(new
+            {
+                userId,
+                email = membership.User.Email,
+                displayName = membership.User.DisplayName,
+                code,
+                expiresAt = now.AddMinutes(30),
+                note = "Give this code to the person directly. It works once and expires in 30 minutes."
+            });
+        }).RequireAuthorization("OwnerOnly");
+
+        app.MapPost("/api/auth/reset-password", async (ResetPasswordRequest body, WaselDbContext db) =>
+        {
+            var email = (body.Email ?? string.Empty).Trim().ToLowerInvariant();
+            var problem = PasswordProblem(body.NewPassword);
+            if (problem is not null) return Results.BadRequest(new { error = problem });
+            if (string.IsNullOrWhiteSpace(body.Code))
+                return Results.BadRequest(new { error = "Enter the reset code you were given." });
+
+            db.TenantCompanyId = 0;
+            var user = await db.AppUsers.FirstOrDefaultAsync(u => u.Email == email);
+            // One answer for "no such account", "no code outstanding" and "wrong code": the caller must
+            // not learn which of those is true.
+            const string refused = "That reset code is not valid, has expired, or has already been used.";
+            if (user is null || !user.IsActive)
+                return Results.BadRequest(new { error = refused });
+
+            // These columns are wall-clock timestamps, so the comparison value must be unspecified-kind
+            // or Npgsql refuses to compare timestamp with timestamptz.
+            var now = DateTime.SpecifyKind(DateTime.UtcNow, DateTimeKind.Unspecified);
+            var reset = await db.PasswordResets
+                .Where(r => r.UserId == user.UserId && r.UsedAt == null && r.ExpiresAt > now)
+                .OrderByDescending(r => r.PasswordResetId)
+                .FirstOrDefaultAsync();
+            if (reset is null) return Results.BadRequest(new { error = refused });
+
+            var code = (body.Code ?? string.Empty).Trim().ToUpperInvariant().Replace("-", "");
+            if (!PasswordHasher.Verify(code, reset.CodeHash))
+            {
+                reset.FailedAttempts++;
+                if (reset.FailedAttempts >= 5) reset.UsedAt = now;
+                await db.SaveChangesAsync();
+                return Results.BadRequest(new { error = refused });
+            }
+
+            user.PasswordHash = PasswordHasher.Hash(body.NewPassword);
+            user.FailedLoginCount = 0;
+            user.LockoutEndAt = null;
+            reset.UsedAt = now;
+            db.AuditLogs.Add(new AuditLog
+            {
+                ActorType = ActorType.User,
+                ActorUserId = user.UserId,
+                EventType = "password.reset.completed",
+                EntityType = "AppUser",
+                EntityId = user.UserId,
+                OccurredAt = now
+            });
+            await db.SaveChangesAsync();
+            return Results.Ok(new { email = user.Email, reset = true });
+        });
+
+        app.MapPost("/api/auth/change-password", async (ChangePasswordRequest body, HttpContext http, WaselDbContext db) =>
+        {
+            var tenant = TenantContext.FromClaims(http.User);
+            if (tenant is null) return Results.Unauthorized();
+            db.TenantCompanyId = 0;
+            var user = await db.AppUsers.FirstOrDefaultAsync(u => u.UserId == tenant.UserId);
+            if (user is null) return Results.Unauthorized();
+            if (!PasswordHasher.Verify(body.CurrentPassword ?? string.Empty, user.PasswordHash))
+                return Results.BadRequest(new { error = "The current password is not correct." });
+            var problem = PasswordProblem(body.NewPassword);
+            if (problem is not null) return Results.BadRequest(new { error = problem });
+            if (body.NewPassword == body.CurrentPassword)
+                return Results.BadRequest(new { error = "The new password must be different from the current one." });
+
+            user.PasswordHash = PasswordHasher.Hash(body.NewPassword);
+            db.AuditLogs.Add(new AuditLog
+            {
+                CompanyId = tenant.CompanyId,
+                ActorType = ActorType.User,
+                ActorUserId = user.UserId,
+                EventType = "password.changed",
+                EntityType = "AppUser",
+                EntityId = user.UserId,
+                OccurredAt = DateTime.UtcNow
+            });
+            await db.SaveChangesAsync();
+            return Results.Ok(new { changed = true });
+        }).RequireAuthorization("WaselUser");
+    }
+
+
+    /// <summary>A ten-character code from an alphabet without look-alike letters, shown as XXXX-XXXX-XX.</summary>
+    private static string OneTimeCode()
+    {
+        const string alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        var chars = new char[10];
+        for (var i = 0; i < chars.Length; i++)
+            chars[i] = alphabet[RandomNumberGenerator.GetInt32(alphabet.Length)];
+        var raw = new string(chars);
+        return $"{raw[..4]}-{raw[4..8]}-{raw[8..]}";
     }
 
     private static bool IsEmail(string email)
