@@ -103,10 +103,35 @@ The endpoints, all read-only and all calculated from the database:
 | `GET /api/stock-health?asOf=2026-09-30&days=92` | Per warehouse: units on hand, stock value, how many products sit below their minimum, how many had no sale, days of cover. |
 | `GET /api/stockout-risk?asOf=2026-09-30&days=92&take=50` | Product/warehouse pairs that run out before a replacement can arrive, banded out/critical/high/medium/ok. |
 | `GET /api/replenishment?asOf=2026-09-30&days=92&targetCoverDays=30&take=50` | What to order, how much, and what it costs, with an urgent/soon/plan priority. |
+| `GET /api/assistant/tools` | The three tools the assistant can call, and their parameters. |
+| `POST /api/assistant/ask` | Body `{"question": "..."}`. Answers from one of the three tools; every figure in the answer comes from the database. |
 | `POST /api/imports/preview?type=stock` | Upload a CSV as `multipart/form-data` (field `file`). Validates it with the same rules as the loader, then rolls back, so nothing is written. `type=sales` for a sales file. |
 | `POST /api/imports?type=stock` | Upload and commit the same file. A file with any error row is validated but never committed. |
 | `GET /api/stock-health/export?asOf=2026-09-30&days=92` | The same stock health table as a CSV, with a totals row, for a review file. |
 | `GET /api/replenishment/export?asOf=2026-09-30&days=92&targetCoverDays=30&priority=urgent` | The replenishment list as a CSV a buyer can check and approve. The file starts with the parameters it was produced with, so it can be audited later. |
+
+### The assistant
+
+`POST /api/assistant/ask` answers questions about stockouts, what to order and stock value. The model,
+when one is configured, can only answer through three tools that run the same queries the dashboard
+uses, so no figure can be invented: the answer carries the tool that produced it and the facts it
+returned.
+
+**No model key is configured in this build.** Without one the assistant uses a deterministic router over
+the same three tools, and `GET /api/assistant/status` reports `configured: false`. To connect a model,
+set one of these and restart the API:
+
+| Setting | Environment variable | Example |
+|---|---|---|
+| `Assistant:BaseUrl` | `WASEL_LLM_BASE_URL` | `https://api.openai.com/v1` |
+| `Assistant:Model` | `WASEL_LLM_MODEL` | `gpt-4.1-mini` |
+| `Assistant:ApiKey` | `WASEL_LLM_API_KEY` | your provider key |
+
+Any provider that speaks the OpenAI chat-completions shape works the same way: OpenAI, Azure OpenAI,
+OpenRouter, Groq, Together, Mistral, or a local Ollama or vLLM endpoint. The client is in
+`backend/Wasel.Api/Assistant/LanguageModelClient.cs`; it sends the tool definitions, runs whichever tool
+the model asks for, and sends the result back. If the provider fails, the assistant falls back to the
+deterministic router and says so in the answer's `model` field.
 
 The connection string is `ConnectionStrings:Wasel` in `backend/Wasel.Api/appsettings.json`, or the
 `WASEL_CONNECTION` environment variable. `Database:Provider` (or `WASEL_PROVIDER`) selects `Postgres` (default)
