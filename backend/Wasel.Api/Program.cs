@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Wasel.Api.Data;
 using Wasel.Api.Import;
@@ -116,6 +118,90 @@ app.MapGet("/api/replenishment", async (WaselDbContext db, ReplenishmentQuery qu
     var date = asOf ?? DateTime.UtcNow.Date;
     var result = await query.RunAsync(demoCompanyId, date, days ?? 92, targetCoverDays ?? 30, take ?? 50);
     return Results.Ok(result);
+});
+
+// ---------------------------------------------------------------------------------------------
+// Review exports. A buyer reviews these two files outside the app and signs off on the order list,
+// so the CSV carries the parameters it was produced with and nothing else: no identifiers the
+// reader cannot check, no hidden state.
+// ---------------------------------------------------------------------------------------------
+
+static string Csv(string? value)
+{
+    var text = value ?? string.Empty;
+    return text.Contains(',') || text.Contains('"') || text.Contains('\n')
+        ? $"\"{text.Replace("\"", "\"\"")}\""
+        : text;
+}
+
+app.MapGet("/api/stock-health/export", async (WaselDbContext db, StockHealthQuery query, DateTime? asOf, int? days) =>
+{
+    db.TenantCompanyId = demoCompanyId;
+    var date = asOf ?? DateTime.UtcNow.Date;
+    var result = await query.RunAsync(demoCompanyId, date, days ?? 90);
+
+    var csv = new StringBuilder();
+    csv.AppendLine("# Wasel stock health review");
+    csv.AppendLine($"# as_of,{result.AsOfDate:yyyy-MM-dd}");
+    csv.AppendLine($"# sales_window,{result.WindowStart:yyyy-MM-dd} to {result.AsOfDate:yyyy-MM-dd} ({result.WindowDays} days)");
+    csv.AppendLine("# generated_by,Wasel.Api /api/stock-health/export");
+    csv.AppendLine("warehouse_code,warehouse,products,units_on_hand,stock_value_egp,below_min_stock,no_sales_in_window,days_of_cover");
+    foreach (var w in result.Warehouses)
+        csv.AppendLine(string.Join(',', new[]
+        {
+            Csv(w.WarehouseCode), Csv(w.WarehouseName),
+            w.Products.ToString(CultureInfo.InvariantCulture),
+            w.UnitsOnHand.ToString(CultureInfo.InvariantCulture),
+            w.StockValue.ToString(CultureInfo.InvariantCulture),
+            w.BelowMinStock.ToString(CultureInfo.InvariantCulture),
+            w.NoSalesInWindow.ToString(CultureInfo.InvariantCulture),
+            w.DaysOfCover.ToString(CultureInfo.InvariantCulture)
+        }));
+    csv.AppendLine(string.Join(',', new[]
+    {
+        "TOTAL", "", result.Warehouses.Sum(w => w.Products).ToString(CultureInfo.InvariantCulture),
+        result.Warehouses.Sum(w => w.UnitsOnHand).ToString(CultureInfo.InvariantCulture),
+        result.Warehouses.Sum(w => w.StockValue).ToString(CultureInfo.InvariantCulture),
+        result.Warehouses.Sum(w => w.BelowMinStock).ToString(CultureInfo.InvariantCulture),
+        result.Warehouses.Sum(w => w.NoSalesInWindow).ToString(CultureInfo.InvariantCulture), ""
+    }));
+
+    return Results.File(Encoding.UTF8.GetBytes(csv.ToString()), "text/csv",
+        $"wasel-stock-health-{result.AsOfDate:yyyy-MM-dd}.csv");
+});
+
+app.MapGet("/api/replenishment/export", async (WaselDbContext db, ReplenishmentQuery query, DateTime? asOf, int? days,
+    int? targetCoverDays, string? priority) =>
+{
+    db.TenantCompanyId = demoCompanyId;
+    var date = asOf ?? DateTime.UtcNow.Date;
+    var result = await query.RunAsync(demoCompanyId, date, days ?? 92, targetCoverDays ?? 30, take: 100000);
+    var items = string.IsNullOrWhiteSpace(priority)
+        ? result.Items
+        : result.Items.Where(r => string.Equals(r.Priority, priority, StringComparison.OrdinalIgnoreCase)).ToList();
+
+    var csv = new StringBuilder();
+    csv.AppendLine("# Wasel replenishment review - for a buyer to check and approve");
+    csv.AppendLine($"# as_of,{result.AsOfDate:yyyy-MM-dd}");
+    csv.AppendLine($"# sales_window,{result.WindowStart:yyyy-MM-dd} to {result.AsOfDate:yyyy-MM-dd} ({result.WindowDays} days)");
+    csv.AppendLine($"# target_cover_days,{result.TargetCoverDays}");
+    csv.AppendLine($"# priority_filter,{(string.IsNullOrWhiteSpace(priority) ? "all" : priority)}");
+    csv.AppendLine($"# lines,{items.Count}  units,{items.Sum(i => i.RecommendedQty).ToString(CultureInfo.InvariantCulture)}  value_egp,{items.Sum(i => i.OrderValue).ToString(CultureInfo.InvariantCulture)}");
+    csv.AppendLine($"# rule,{Csv(result.Rule)}");
+    csv.AppendLine("warehouse_code,warehouse,sku,product,category,supplier,on_hand,on_order,avg_daily_sales,days_of_cover,lead_time_days,recommended_qty,unit_cost_egp,order_value_egp,priority");
+    foreach (var i in items)
+        csv.AppendLine(string.Join(',', new[]
+        {
+            Csv(i.WarehouseCode), Csv(i.WarehouseName), Csv(i.Sku), Csv(i.ProductName), Csv(i.Category),
+            Csv(i.SupplierName), i.OnHand.ToString(CultureInfo.InvariantCulture),
+            i.OnOrder.ToString(CultureInfo.InvariantCulture), i.AvgDailySales.ToString(CultureInfo.InvariantCulture),
+            i.DaysOfCover.ToString(CultureInfo.InvariantCulture), i.LeadTimeDays.ToString(CultureInfo.InvariantCulture),
+            i.RecommendedQty.ToString(CultureInfo.InvariantCulture), i.UnitCost.ToString(CultureInfo.InvariantCulture),
+            i.OrderValue.ToString(CultureInfo.InvariantCulture), Csv(i.Priority)
+        }));
+
+    return Results.File(Encoding.UTF8.GetBytes(csv.ToString()), "text/csv",
+        $"wasel-replenishment-{result.AsOfDate:yyyy-MM-dd}.csv");
 });
 
 app.Run();
