@@ -57,18 +57,28 @@ public sealed class StockHealthQuery
             .Select(g => new { WarehouseId = g.Key, Quantity = g.Sum(x => x.Quantity) })
             .ToListAsync(ct);
 
-        var soldPairs = _db.SalesRecords.AsNoTracking()
+        // Which stocked pairs had no sale in the window. The sales aggregation above stays in SQL; the
+        // distinct pairs sold (a few thousand) and the stock pairs come back as two small lists and are
+        // matched here. A correlated NOT EXISTS over the sales table was the slow part of this query.
+        var soldPairs = await _db.SalesRecords.AsNoTracking()
             .Where(r => r.CompanyId == companyId && r.RecordStatus == RecordStatus.Active
                         && r.SaleDate >= from && r.SaleDate <= asOf)
             .Select(r => new { r.WarehouseId, r.ProductId })
-            .Distinct();
+            .Distinct()
+            .ToListAsync(ct);
 
-        var quiet = await _db.StockSnapshots.AsNoTracking()
-            .Where(s => s.CompanyId == companyId && s.RecordStatus == RecordStatus.Active && s.AsOfDate == asOf
-                        && !soldPairs.Any(p => p.WarehouseId == s.WarehouseId && p.ProductId == s.ProductId))
+        var soldKeys = soldPairs.Select(p => (p.WarehouseId, p.ProductId)).ToHashSet();
+
+        var stockPairs = await _db.StockSnapshots.AsNoTracking()
+            .Where(s => s.CompanyId == companyId && s.RecordStatus == RecordStatus.Active && s.AsOfDate == asOf)
+            .Select(s => new { s.WarehouseId, s.ProductId })
+            .ToListAsync(ct);
+
+        var quiet = stockPairs
+            .Where(s => !soldKeys.Contains((s.WarehouseId, s.ProductId)))
             .GroupBy(s => s.WarehouseId)
             .Select(g => new { WarehouseId = g.Key, Count = g.Count() })
-            .ToListAsync(ct);
+            .ToList();
 
         var warehouses = await _db.Warehouses.AsNoTracking()
             .Where(w => w.CompanyId == companyId)
