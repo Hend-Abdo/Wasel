@@ -31,13 +31,19 @@ public sealed class AssistantService
     private readonly StockHealthQuery _health;
     private readonly StockoutRiskQuery _risk;
     private readonly ReplenishmentQuery _replenishment;
+    private readonly LanguageModelClient _model;
 
-    public AssistantService(StockHealthQuery health, StockoutRiskQuery risk, ReplenishmentQuery replenishment)
+    public AssistantService(StockHealthQuery health, StockoutRiskQuery risk, ReplenishmentQuery replenishment,
+        LanguageModelClient model)
     {
         _health = health;
         _risk = risk;
         _replenishment = replenishment;
+        _model = model;
     }
+
+    /// <summary>Which model, if any, is answering. "none - deterministic router" means no key is configured.</summary>
+    public string ModelDescription => _model.Description;
 
     public IReadOnlyList<AssistantTool> Tools { get; } = new[]
     {
@@ -55,6 +61,64 @@ public sealed class AssistantService
     public async Task<AssistantAnswer> AskAsync(int companyId, DateTime asOf, int days, string question,
         int targetCoverDays = 30, CancellationToken ct = default)
     {
+        if (_model.IsConfigured)
+        {
+            try
+            {
+                return await AskWithModelAsync(companyId, asOf, days, question, targetCoverDays, ct);
+            }
+            catch (Exception ex)
+            {
+                // A provider that is down must not take the dashboard's answers with it: fall back to
+                // the deterministic router and say that is what happened.
+                var fallback = await RouteAsync(companyId, asOf, days, question, targetCoverDays, ct);
+                return fallback with
+                {
+                    Model = $"model unavailable ({ex.GetType().Name}: {Trim(ex.Message)}); deterministic router used",
+                    Facts = fallback.Facts
+                };
+            }
+        }
+        return await RouteAsync(companyId, asOf, days, question, targetCoverDays, ct);
+    }
+
+    private async Task<AssistantAnswer> AskWithModelAsync(int companyId, DateTime asOf, int days, string question,
+        int targetCoverDays, CancellationToken ct)
+    {
+        AssistantAnswer? used = null;
+        var system =
+            "You are Wasel's inventory analyst for an Egyptian wholesale distributor. " +
+            $"The stock snapshot is {asOf:yyyy-MM-dd} and the sales window is the last {days} days. " +
+            "Rules you must follow: every number you state must come from a tool result in this conversation. " +
+            "Never estimate, round from memory, or invent a figure, a product or a warehouse. " +
+            "If a tool returns nothing for a question, say so. Answer in at most four sentences, in the " +
+            "language the question was asked in, and mention the tool you used.";
+
+        var completion = await _model.CompleteAsync(system, question, Tools, async (name, arguments) =>
+        {
+            used = name switch
+            {
+                "stock_health" => await Health(companyId, asOf, days, question, ct),
+                "stockout_risk" => await Risk(companyId, asOf, days, question, ct),
+                "replenishment" => await Replenishment(companyId, asOf, days, targetCoverDays, question, ct),
+                _ => await Overview(companyId, asOf, days, question, ct)
+            };
+            return System.Text.Json.JsonSerializer.Serialize(new
+            {
+                answer = used.Answer,
+                facts = used.Facts,
+                data = used.Data
+            });
+        }, ct);
+
+        return new AssistantAnswer(question, completion.ToolsUsed.FirstOrDefault() ?? used?.Tool ?? "none",
+            completion.Text, used?.Facts ?? Array.Empty<string>(), used?.Data, used?.Source ?? "model",
+            _model.Description);
+    }
+
+    private async Task<AssistantAnswer> RouteAsync(int companyId, DateTime asOf, int days, string question,
+        int targetCoverDays, CancellationToken ct)
+    {
         var text = (question ?? string.Empty).ToLowerInvariant();
         var wantsRisk = Contains(text, "run out", "stockout", "stock out", "risk", "critical", "نفاد", "ناقص");
         var wantsOrder = Contains(text, "order", "replenish", "buy", "purchase", "أطلب", "طلب", "أشتري");
@@ -70,6 +134,8 @@ public sealed class AssistantService
     }
 
     private static bool Contains(string text, params string[] words) => words.Any(text.Contains);
+
+    private static string Trim(string value) => value.Length <= 120 ? value : value[..120] + "…";
 
     private static string Num(decimal value, int digits = 0)
         => value.ToString(digits == 0 ? "N0" : "N" + digits, CultureInfo.InvariantCulture);
@@ -92,7 +158,7 @@ public sealed class AssistantService
                      $"{Num(below)} pairs sit below their minimum and {Num(quiet)} had no sale in the {result.WindowDays}-day window.";
         return new AssistantAnswer(question, "stock_health", answer, facts,
             result.Warehouses.Select(w => new { w.WarehouseCode, w.WarehouseName, w.UnitsOnHand, w.StockValue, w.BelowMinStock, w.DaysOfCover }),
-            "StockHealthQuery over StockSnapshot and SalesRecord", "none - deterministic router");
+            "StockHealthQuery over StockSnapshot and SalesRecord", _model.Description);
     }
 
     private async Task<AssistantAnswer> Risk(int companyId, DateTime asOf, int days, string question, CancellationToken ct)
@@ -113,7 +179,7 @@ public sealed class AssistantService
               $"{result.CountsByRisk.GetValueOrDefault("critical")} are critical, holding EGP {Num(result.StockValueInCriticalItems)} of stock.";
         return new AssistantAnswer(question, "stockout_risk", answer, facts,
             result.Items.Select(i => new { i.WarehouseName, i.Sku, i.ProductName, i.OnHand, i.DaysOfCover, i.LeadTimeDays, i.Risk }),
-            "StockoutRiskQuery over StockSnapshot and SalesRecord", "none - deterministic router");
+            "StockoutRiskQuery over StockSnapshot and SalesRecord", _model.Description);
     }
 
     private async Task<AssistantAnswer> Replenishment(int companyId, DateTime asOf, int days, int targetCoverDays, string question, CancellationToken ct)
@@ -134,7 +200,7 @@ public sealed class AssistantService
               $"EGP {Num(top.OrderValue)}, priority {top.Priority}.";
         return new AssistantAnswer(question, "replenishment", answer, facts,
             result.Items.Select(i => new { i.WarehouseName, i.Sku, i.ProductName, i.RecommendedQty, i.OrderValue, i.Priority }),
-            "ReplenishmentQuery over StockSnapshot and SalesRecord", "none - deterministic router");
+            "ReplenishmentQuery over StockSnapshot and SalesRecord", _model.Description);
     }
 
     private async Task<AssistantAnswer> Overview(int companyId, DateTime asOf, int days, string question, CancellationToken ct)
@@ -154,6 +220,6 @@ public sealed class AssistantService
                      $"and {Num(replenishment.ItemsToOrder)} order lines worth EGP {Num(replenishment.TotalOrderValue)}. " +
                      $"Ask about stockouts, what to order, or the stock value.";
         return new AssistantAnswer(question, "overview", answer, facts, null,
-            "StockHealthQuery, StockoutRiskQuery and ReplenishmentQuery", "none - deterministic router");
+            "StockHealthQuery, StockoutRiskQuery and ReplenishmentQuery", _model.Description);
     }
 }
