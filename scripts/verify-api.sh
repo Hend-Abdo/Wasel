@@ -113,6 +113,23 @@ fi
 check "the test product can be deactivated" 200 "$(code -X POST "$BASE/api/products/$NEW_PID/deactivate" -H "$AUTH")"
 echo "  note: this leaves one inactive product ($NEW_SKU) and one inactive branch ($NEW_CODE) behind, both hidden from the product list"
 
+
+echo "== password reset =="
+if [ -n "${SUP:-}" ] && [ -n "${SUPTOKEN:-}" ]; then
+  SUPID=$(code "$BASE/api/auth/users" -H "$AUTH" >/dev/null; jqv ".users[] | select(.email==\"$SUP\") | .userId")
+  check "the owner can issue a one-time code" 200 "$(code -X POST "$BASE/api/auth/users/$SUPID/reset-code" -H "$AUTH")"
+  RCODE=$(jqv .code)
+  check "a wrong code is refused" 400 "$(code -X POST "$BASE/api/auth/reset-password" -H 'Content-Type: application/json' -d "{\"email\":\"$SUP\",\"code\":\"AAAA-AAAA-AA\",\"newPassword\":\"ResetPass!2026\"}")"
+  check "a weak new password is refused" 400 "$(code -X POST "$BASE/api/auth/reset-password" -H 'Content-Type: application/json' -d "{\"email\":\"$SUP\",\"code\":\"$RCODE\",\"newPassword\":\"short\"}")"
+  check "the issued code sets a new password" 200 "$(code -X POST "$BASE/api/auth/reset-password" -H 'Content-Type: application/json' -d "{\"email\":\"$SUP\",\"code\":\"$RCODE\",\"newPassword\":\"ResetPass!2026\"}")"
+  check "the new password signs in" 200 "$(code -X POST "$BASE/api/auth/login" -H 'Content-Type: application/json' -d "{\"email\":\"$SUP\",\"password\":\"ResetPass!2026\"}")"
+  check "the same code cannot be used twice" 400 "$(code -X POST "$BASE/api/auth/reset-password" -H 'Content-Type: application/json' -d "{\"email\":\"$SUP\",\"code\":\"$RCODE\",\"newPassword\":\"AnotherPass!2026\"}")"
+  NEWTOKEN=$(code -X POST "$BASE/api/auth/login" -H 'Content-Type: application/json' -d "{\"email\":\"$SUP\",\"password\":\"ResetPass!2026\"}" >/dev/null; jqv .token)
+  check "a signed-in person can change their own password" 200 "$(code -X POST "$BASE/api/auth/change-password" -H "Authorization: Bearer $NEWTOKEN" -H 'Content-Type: application/json' -d '{"currentPassword":"ResetPass!2026","newPassword":"AnotherPass!2026"}')"
+  check "the changed password signs in" 200 "$(code -X POST "$BASE/api/auth/login" -H 'Content-Type: application/json' -d "{\"email\":\"$SUP\",\"password\":\"AnotherPass!2026\"}")"
+  check "a sales supervisor cannot issue a code" 403 "$(code -X POST "$BASE/api/auth/users/$SUPID/reset-code" -H "$SUPAUTH")"
+fi
+
 echo "== tenant isolation =="
 OTHER="tenant$STAMP@other.example"
 code -X POST "$BASE/api/auth/register" -H 'Content-Type: application/json' \
