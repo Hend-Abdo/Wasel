@@ -92,7 +92,7 @@ for (code, _), count in zip(WAREHOUSES, counts):
 pairs.sort(key=lambda x: (x[0], x[1][0]))
 
 # ---- each pair gets a stocking story, so the dashboard has something to show ----
-POLICIES = [("stockout", 3), ("critical", 10), ("watch", 18), ("healthy", 44), ("overstock", 13), ("slow", 12)]
+POLICIES = [("stockout", 3), ("critical", 10), ("watch", 18), ("healthy", 44), ("overstock", 16), ("slow", 6)]
 weights = [w for _, w in POLICIES]
 slow_pairs = set()
 for code, p in pairs:
@@ -145,13 +145,15 @@ for r in rows:
     sold[(r[1], r[2])] = sold.get((r[1], r[2]), 0) + r[3]
 
 # ---- snapshot: on-hand is a number of days of cover, chosen per policy ----
+# Bands are a stated assumption about a typical distributor: most stock is healthy, roughly a fifth
+# of pairs sits above target, and only a minority of those is severe. See DERIVATION.md.
 COVER = {
     "stockout": (0, 0),
     "critical": (1, 9),
     "watch": (10, 29),
     "healthy": (30, 90),
-    "overstock": (130, 420),
-    "slow": (40, 400),
+    "overstock": (100, 250),
+    "slow": (30, 200),
 }
 stock = []
 for code, p in pairs:
