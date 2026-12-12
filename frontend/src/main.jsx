@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   LayoutDashboard, Boxes, ClipboardList, Users, Wallet, BrainCircuit,
@@ -8,62 +8,180 @@ import {
 } from 'lucide-react';
 import './styles.css';
 
-const stock = [
-  { id:'PR-1024', name:'Sunflower oil 1 L', category:'Oils', warehouse:'10th of Ramadan Warehouse', qty:38, min:60, status:'Stockout risk', tone:'danger', sales:142 },
-  { id:'PR-1088', name:'Egyptian rice 1 kg', category:'Grains', warehouse:'Cairo Warehouse', qty:94, min:80, status:'Stable', tone:'good', sales:210 },
-  { id:'PR-1112', name:'White sugar 1 kg', category:'Staples', warehouse:'10th of Ramadan Warehouse', qty:52, min:70, status:'Low', tone:'warning', sales:186 },
-  { id:'PR-1201', name:'Pasta 400 g', category:'Food', warehouse:'Giza Warehouse', qty:310, min:100, status:'Overstocked', tone:'info', sales:44 },
-  { id:'PR-1240', name:'Tea 250 g', category:'Beverages', warehouse:'Cairo Warehouse', qty:76, min:50, status:'Stable', tone:'good', sales:98 },
-];
-const orders = [
-  { id:'#WS-2408', customer:'Al Nour Trading', date:'21 Nov 2026', amount:'18,450 EGP', status:'Delivered', tone:'good' },
-  { id:'#WS-2407', customer:'Al Madina Supermarket', date:'21 Nov 2026', amount:'12,800 EGP', status:'Preparing', tone:'warning' },
-  { id:'#WS-2406', customer:'Al Aman Distribution', date:'20 Nov 2026', amount:'32,100 EGP', status:'Overdue', tone:'danger' },
-  { id:'#WS-2405', customer:'Al Khair Markets', date:'20 Nov 2026', amount:'7,650 EGP', status:'Delivered', tone:'good' },
-];
+// The API base URL. Override it with VITE_API_URL when the API is not on localhost.
+const API = (import.meta.env && import.meta.env.VITE_API_URL) || 'http://localhost:5000';
+// The demo dataset is one snapshot: 2026-09-30, with 92 days of sales behind it.
+const AS_OF = '2026-09-30';
+const DAYS = 92;
+
 const nav = [
   {id:'overview',label:'Overview',icon:LayoutDashboard},
   {id:'inventory',label:'Inventory',icon:Boxes},
-  {id:'orders',label:'Orders',icon:ClipboardList},
+  {id:'orders',label:'Replenishment',icon:ClipboardList},
   {id:'customers',label:'Customers',icon:Users},
   {id:'receivables',label:'Receivables',icon:Wallet},
 ];
 const pageTitles = {...Object.fromEntries(nav.map(n=>[n.id,n.label])), insights:'Wasel AI Assistant'};
-function Sidebar({page,setPage,mobileOpen,setMobileOpen}){
+
+const nf = new Intl.NumberFormat('en-US');
+const money = (v) => `EGP ${nf.format(Math.round(Number(v) || 0))}`;
+const num = (v, digits = 0) => nf.format(digits ? Number(Number(v).toFixed(digits)) : Math.round(Number(v) || 0));
+
+const RISK = {
+  out:      { label: 'Out of stock', tone: 'danger' },
+  critical: { label: 'Critical',     tone: 'danger' },
+  high:     { label: 'High risk',    tone: 'warning' },
+  medium:   { label: 'Watch',        tone: 'info' },
+  ok:       { label: 'Healthy',      tone: 'good' },
+  no_sales: { label: 'No recent sale', tone: 'info' },
+};
+const PRIORITY = {
+  urgent: { label: 'Urgent', tone: 'danger' },
+  soon:   { label: 'Soon',   tone: 'warning' },
+  plan:   { label: 'Plan',   tone: 'info' },
+};
+
+/** Loads the three read endpoints the dashboard needs, and keeps their loading and error state. */
+function useDashboard() {
+  const [state, setState] = useState({ loading: true, error: null, health: null, risk: null, replenishment: null });
+
+  const load = useCallback(async () => {
+    setState(s => ({ ...s, loading: true, error: null }));
+    try {
+      const [health, risk, replenishment] = await Promise.all([
+        fetch(`${API}/api/stock-health?asOf=${AS_OF}&days=${DAYS}`).then(r => r.ok ? r.json() : Promise.reject(new Error(`stock-health ${r.status}`))),
+        fetch(`${API}/api/stockout-risk?asOf=${AS_OF}&days=${DAYS}&take=200`).then(r => r.ok ? r.json() : Promise.reject(new Error(`stockout-risk ${r.status}`))),
+        fetch(`${API}/api/replenishment?asOf=${AS_OF}&days=${DAYS}&take=200`).then(r => r.ok ? r.json() : Promise.reject(new Error(`replenishment ${r.status}`))),
+      ]);
+      setState({ loading: false, error: null, health, risk, replenishment });
+    } catch (error) {
+      setState({ loading: false, error: error.message || String(error), health: null, risk: null, replenishment: null });
+    }
+  }, []);
+
+  useEffect(() => { load(); }, [load]);
+  return { ...state, reload: load };
+}
+
+function Sidebar({page,setPage,mobileOpen,setMobileOpen,alerts}){
   return <aside className={`sidebar ${mobileOpen?'open':''}`}>
     <div className="brand"><div className="brand-mark"><Boxes size={22}/></div><div><b>Wasel</b><small>WASEL INTELLIGENCE</small></div><button className="close-mobile" onClick={()=>setMobileOpen(false)}><X/></button></div>
-    <div className="company-switch"><div className="company-avatar">E</div><div><b>Example Distribution Co.</b><small>Trial plan</small></div><ChevronDown size={16}/></div>
+    <div className="company-switch"><div className="company-avatar">E</div><div><b>Example Distribution Co.</b><small>Demo tenant</small></div><ChevronDown size={16}/></div>
     <div className="nav-label">Main menu</div>
-    <nav>{nav.map(item=><button key={item.id} onClick={()=>{setPage(item.id);setMobileOpen(false)}} className={`nav-item ${page===item.id?'active':''}`}><item.icon size={18}/><span>{item.label}</span>{item.id==='inventory'&&<i className="nav-count">3</i>}</button>)}</nav>
+    <nav>{nav.map(item=><button key={item.id} onClick={()=>{setPage(item.id);setMobileOpen(false)}} className={`nav-item ${page===item.id?'active':''}`}><item.icon size={18}/><span>{item.label}</span>{item.id==='inventory'&&alerts>0&&<i className="nav-count">{alerts}</i>}</button>)}</nav>
     <div className="nav-label second">AI insights</div>
     <button className={`nav-item ${page==='insights'?'active':''}`} onClick={()=>{setPage('insights');setMobileOpen(false)}}><BrainCircuit size={18}/><span>Wasel AI Assistant</span><span className="new-dot"/></button>
     <div className="sidebar-bottom"><div className="help-card"><div className="help-icon"><CircleHelp size={18}/></div><b>Need help?</b><p>Our team can help you manage your operations.</p><button onClick={()=>alert('The help center will be available in a later release.')}>Help center <ArrowUpRight size={14}/></button></div><div className="profile"><div className="profile-avatar">H</div><div><b>System Admin</b><small>Company Admin</small></div><ChevronDown size={16}/></div></div>
   </aside>;
 }
-function Header({title,query,setQuery,showAlerts,setShowAlerts,setMobileOpen}){
-  return <header className="topbar"><div className="topbar-start"><button className="mobile-menu" onClick={()=>setMobileOpen(true)}><Menu/></button><div><div className="breadcrumb">Home <span>/</span> {title}</div><h1>{title}</h1></div></div><div className="top-actions"><div className="search-box"><Search size={17}/><input placeholder="Search items, orders, customers..." value={query} onChange={e=>setQuery(e.target.value)}/><kbd>⌘ K</kbd></div><div className="alert-wrap"><button className="icon-btn" onClick={()=>setShowAlerts(!showAlerts)}><Bell size={19}/><i/></button>{showAlerts&&<div className="alert-pop"><b>Notifications</b><p>3 items need a stock review.</p><p>1 order is past its delivery date.</p></div>}</div><div className="top-avatar">H</div></div></header>;
+function Header({title,query,setQuery,showAlerts,setShowAlerts,setMobileOpen,alertCount,alerts}){
+  return <header className="topbar"><div className="topbar-start"><button className="mobile-menu" onClick={()=>setMobileOpen(true)}><Menu/></button><div><div className="breadcrumb">Home <span>/</span> {title}</div><h1>{title}</h1></div></div><div className="top-actions"><div className="search-box"><Search size={17}/><input placeholder="Search items, warehouses..." value={query} onChange={e=>setQuery(e.target.value)}/><kbd>⌘ K</kbd></div><div className="alert-wrap"><button className="icon-btn" onClick={()=>setShowAlerts(!showAlerts)}><Bell size={19}/>{alertCount>0&&<i/>}</button>{showAlerts&&<div className="alert-pop"><b>Notifications</b>{(alerts||[]).map((a,i)=><p key={i}>{a}</p>)}</div>}</div><div className="top-avatar">H</div></div></header>;
 }
+
+function StatusBlock({loading, error, onRetry, children}){
+  if (loading) return <div className="panel full-panel" style={{padding:'28px'}}>
+    <div className="eyebrow"><span className="live-dot"/> Loading live figures from the database…</div>
+    <p style={{color:'#64748b',marginTop:'8px'}}>Reading {API}/api/stock-health, /api/stockout-risk and /api/replenishment for {AS_OF}.</p>
+  </div>;
+  if (error) return <div className="panel full-panel" style={{padding:'28px'}}>
+    <div className="eyebrow" style={{color:'#b91c1c'}}><AlertTriangle size={16}/> Could not read the API</div>
+    <p style={{marginTop:'8px'}}>The dashboard could not reach <b>{API}</b> ({error}).</p>
+    <p style={{color:'#64748b'}}>Start the API from <code>backend/Wasel.Api</code> with <code>dotnet run</code>, then reload.</p>
+    <button className="primary-btn" style={{marginTop:'14px'}} onClick={onRetry}>Try again</button>
+  </div>;
+  return children;
+}
+
 function App(){
   const [page,setPage] = useState('overview');
   const [mobileOpen,setMobileOpen] = useState(false);
   const [query,setQuery] = useState('');
   const [showAlerts,setShowAlerts] = useState(false);
-  const [period,setPeriod] = useState('Last 30 days');
-  const filteredStock = useMemo(()=>stock.filter(x=>`${x.name} ${x.id} ${x.category}`.includes(query)),[query]);
+  const { loading, error, health, risk, replenishment, reload } = useDashboard();
   const title = pageTitles[page] || pageTitles.overview;
-  const Metric = ({label,value,change,icon:Icon,kind='up',sub})=><div className="metric-card"><div className="metric-top"><span>{label}</span><div className="metric-icon"><Icon size={19}/></div></div><div className="metric-value">{value}</div><div className="metric-foot"><span className={`change ${kind}`}>{kind==='up'?<ArrowUpRight size={14}/>:<ArrowDownRight size={14}/>} {change}</span><span>{sub}</span></div></div>;
-  const StockTable = ({rows})=><div className="table-wrap"><table><thead><tr><th>Item</th><th>Warehouse</th><th>On hand</th><th>Reorder point</th><th>Status</th></tr></thead><tbody>{rows.map(r=><tr key={r.id}><td><div className="product-cell"><div className="product-thumb"><Package size={17}/></div><div><b>{r.name}</b><small>{r.id} · {r.category}</small></div></div></td><td>{r.warehouse}</td><td><b>{r.qty}</b> units</td><td>{r.min} units</td><td><span className={`status ${r.tone}`}>{r.status}</span></td></tr>)}</tbody></table></div>;
-  const Overview = ()=><>
-    <div className="welcome-row"><div><div className="eyebrow"><span className="live-dot"/> Live dashboard <span className="sample-tag">Demo data</span></div><h2>Good morning, System Admin <span>👋</span></h2><p>Here is how your distribution operations performed over the selected period.</p></div><div className="period-select"><BarChart3 size={16}/><select value={period} onChange={e=>setPeriod(e.target.value)}><option>Last 30 days</option><option>Last 7 days</option><option>This month</option></select><Download size={16}/></div></div>
-    <div className="metrics-grid"><Metric label="Total sales" value="842,500" change="12.8%" sub="vs. previous period" icon={TrendingUp}/><Metric label="Orders" value="1,284" change="8.2%" sub="vs. previous period" icon={ClipboardList}/><Metric label="Inventory value" value="1.26M" change="3.4%" sub="vs. previous period" icon={Warehouse} kind="down"/><Metric label="Outstanding receivables" value="186,240" change="5.1%" sub="Follow-up needed" icon={Wallet} kind="down"/></div>
-    <div className="main-grid"><section className="panel inventory-panel"><div className="panel-head"><div><h3>Stock health</h3><p>Items that need attention</p></div><button className="text-btn" onClick={()=>setPage('inventory')}>View all items <ArrowUpRight size={15}/></button></div><div className="stock-summary"><div><span className="dot danger-bg"/><b>3</b><small>Need review</small></div><div><span className="dot good-bg"/><b>124</b><small>Stable</small></div><div><span className="dot info-bg"/><b>8</b><small>Overstocked</small></div></div><StockTable rows={filteredStock.slice(0,4)}/></section>
-      <section className="panel ai-panel"><div className="ai-heading"><div className="ai-symbol"><Sparkles size={19}/></div><div><h3>Wasel AI Insights</h3><p>Alerts based on operating data</p></div><span className="ai-label">AI INSIGHTS</span></div><div className="insight critical"><div className="insight-icon"><AlertTriangle size={17}/></div><div><b>Sunflower oil may run out</b><p>Current stock may not cover average demand over the next few days.</p><small>Item PR-1024 · Needs review</small></div></div><div className="insight opportunity"><div className="insight-icon"><TrendingUp size={17}/></div><div><b>Review slow-moving stock</b><p>Pasta 400 g sells more slowly than other items in the demo data.</p><small>Item PR-1201 · Review suggested</small></div></div><button className="ai-button" onClick={()=>setPage('insights')}>Explore insights <ArrowUpRight size={16}/></button><div className="ai-disclaimer">These examples are not real forecasts or purchasing decisions.</div></section></div>
-    <section className="panel orders-panel"><div className="panel-head"><div><h3>Recent orders</h3><p>Latest activity on the company account</p></div><button className="text-btn" onClick={()=>setPage('orders')}>View all orders <ArrowUpRight size={15}/></button></div><div className="table-wrap"><table><thead><tr><th>Order ID</th><th>Customer</th><th>Date</th><th>Amount</th><th>Status</th></tr></thead><tbody>{orders.slice(0,3).map(o=><tr key={o.id}><td><b className="order-id">{o.id}</b></td><td>{o.customer}</td><td>{o.date}</td><td><b>{o.amount}</b></td><td><span className={`status ${o.tone}`}>{o.status}</span></td></tr>)}</tbody></table></div></section>
-  </>;
-  const Inventory = ()=><section className="panel full-panel"><div className="panel-head"><div><h3>Items and stock</h3><p>Track stock levels and reorder points</p></div><button className="primary-btn" onClick={()=>alert('File imports will be added in the next phase.')}>＋ Import stock file</button></div><div className="filter-row"><div className="filter-chip"><Filter size={15}/> All warehouses <ChevronDown size={14}/></div><div className="filter-chip">All statuses <ChevronDown size={14}/></div><span className="results-count">{filteredStock.length} items in the demo</span></div><StockTable rows={filteredStock}/></section>;
-  const Orders = ()=><section className="panel full-panel"><div className="panel-head"><div><h3>Orders</h3><p>Demo view of order activity</p></div><button className="primary-btn" onClick={()=>alert('Order creation will be added once the API is ready.')}>＋ New order</button></div><div className="table-wrap"><table><thead><tr><th>Order ID</th><th>Customer</th><th>Date</th><th>Amount</th><th>Status</th></tr></thead><tbody>{orders.map(o=><tr key={o.id}><td><b className="order-id">{o.id}</b></td><td>{o.customer}</td><td>{o.date}</td><td><b>{o.amount}</b></td><td><span className={`status ${o.tone}`}>{o.status}</span></td></tr>)}</tbody></table></div></section>;
+
+  const totals = useMemo(()=>{
+    const warehouses = health?.warehouses || [];
+    return {
+      units: warehouses.reduce((s,w)=>s+Number(w.unitsOnHand||0),0),
+      value: warehouses.reduce((s,w)=>s+Number(w.stockValue||0),0),
+      belowMin: warehouses.reduce((s,w)=>s+Number(w.belowMinStock||0),0),
+      noSales: warehouses.reduce((s,w)=>s+Number(w.noSalesInWindow||0),0),
+      warehouses: warehouses.length,
+    };
+  },[health]);
+
+  const counts = risk?.countsByRisk || {};
+  const needReview = (counts.out||0) + (counts.critical||0) + (counts.high||0);
+
+  const riskRows = useMemo(()=>{
+    const rows = risk?.items || [];
+    const q = query.trim().toLowerCase();
+    return q ? rows.filter(r=>`${r.productName} ${r.sku} ${r.warehouseName} ${r.category||''}`.toLowerCase().includes(q)) : rows;
+  },[risk,query]);
+
+  const replRows = useMemo(()=>{
+    const rows = replenishment?.items || [];
+    const q = query.trim().toLowerCase();
+    return q ? rows.filter(r=>`${r.productName} ${r.sku} ${r.warehouseName} ${r.supplierName||''}`.toLowerCase().includes(q)) : rows;
+  },[replenishment,query]);
+
+  const alerts = useMemo(()=>{
+    if (loading) return [];
+    if (error) return ['The dashboard cannot reach the API.'];
+    const top = riskRows[0];
+    const list = [`${num(needReview)} product/warehouse pairs need a stock review.`];
+    if (top) list.push(`${top.productName} (${top.sku}) at ${top.warehouseName}: ${num(top.daysOfCover,1)} days of cover.`);
+    if (replenishment) list.push(`${num(replenishment.itemsToOrder)} suggested order lines, ${money(replenishment.totalOrderValue)}.`);
+    return list;
+  },[loading,error,needReview,riskRows,replenishment]);
+
+  const Metric = ({label,value,sub,icon:Icon,kind='up',note})=><div className="metric-card"><div className="metric-top"><span>{label}</span><div className="metric-icon"><Icon size={19}/></div></div><div className="metric-value">{value}</div><div className="metric-foot"><span className={`change ${kind}`}>{kind==='up'?<ArrowUpRight size={14}/>:<ArrowDownRight size={14}/>} {note}</span><span>{sub}</span></div></div>;
+
+  const RiskTable = ({rows})=><div className="table-wrap"><table><thead><tr><th>Item</th><th>Warehouse</th><th>On hand</th><th>Days of cover</th><th>Lead time</th><th>Status</th></tr></thead><tbody>{rows.map(r=><tr key={`${r.warehouseCode}-${r.sku}`}><td><div className="product-cell"><div className="product-thumb"><Package size={17}/></div><div><b>{r.productName}</b><small>{r.sku} · {r.category || 'Uncategorised'}</small></div></div></td><td>{r.warehouseName}</td><td><b>{num(r.onHand)}</b> units</td><td>{num(r.daysOfCover,1)} d</td><td>{r.leadTimeDays} d</td><td><span className={`status ${(RISK[r.risk]||RISK.ok).tone}`}>{(RISK[r.risk]||RISK.ok).label}</span></td></tr>)}</tbody></table></div>;
+
+  const ReplenTable = ({rows})=><div className="table-wrap"><table><thead><tr><th>Item</th><th>Warehouse</th><th>On hand</th><th>Order</th><th>Value</th><th>Priority</th></tr></thead><tbody>{rows.map(r=><tr key={`${r.warehouseCode}-${r.sku}`}><td><div className="product-cell"><div className="product-thumb"><Package size={17}/></div><div><b>{r.productName}</b><small>{r.sku} · {r.supplierName || 'No supplier recorded'}</small></div></div></td><td>{r.warehouseName}</td><td><b>{num(r.onHand)}</b> units</td><td><b>{num(r.recommendedQty)}</b> units</td><td><b>{money(r.orderValue)}</b></td><td><span className={`status ${(PRIORITY[r.priority]||PRIORITY.plan).tone}`}>{(PRIORITY[r.priority]||PRIORITY.plan).label}</span></td></tr>)}</tbody></table></div>;
+
+  const Overview = ()=> <StatusBlock loading={loading} error={error} onRetry={reload}>
+    <div className="welcome-row"><div><div className="eyebrow"><span className="live-dot"/> Live from PostgreSQL <span className="sample-tag">Snapshot {AS_OF}</span></div><h2>Good morning, System Admin <span>👋</span></h2><p>Stock as of {AS_OF}, with sales from the last {DAYS} days.</p></div><div className="period-select"><BarChart3 size={16}/><span style={{padding:'6px 4px'}}>{health?.warehouses?.length || 0} warehouses</span></div></div>
+    <div className="metrics-grid">
+      <Metric label="Stock on hand" value={num(totals.units)} note={`${num(totals.warehouses)} warehouses`} sub="units" icon={Warehouse}/>
+      <Metric label="Inventory value" value={money(totals.value)} note={`${num(totals.belowMin)} below minimum`} sub="at cost" icon={TrendingUp} kind="down"/>
+      <Metric label="Stock at risk" value={num(needReview)} note={`${num(counts.out||0)} out of stock`} sub="pairs to review" icon={AlertTriangle} kind="down"/>
+      <Metric label="Suggested orders" value={money(replenishment?.totalOrderValue||0)} note={`${num(replenishment?.itemsToOrder||0)} lines`} sub={`${num(replenishment?.totalUnits||0)} units`} icon={ClipboardList}/>
+    </div>
+    <div className="main-grid">
+      <section className="panel inventory-panel"><div className="panel-head"><div><h3>Stock health</h3><p>Product and warehouse pairs closest to running out</p></div><button className="text-btn" onClick={()=>setPage('inventory')}>View all items <ArrowUpRight size={15}/></button></div><div className="stock-summary"><div><span className="dot danger-bg"/><b>{num((counts.out||0)+(counts.critical||0))}</b><small>Out or critical</small></div><div><span className="dot warning-bg"/><b>{num(counts.high||0)}</b><small>High risk</small></div><div><span className="dot info-bg"/><b>{num(counts.no_sales||0)}</b><small>No recent sale</small></div></div><RiskTable rows={riskRows.slice(0,4)}/></section>
+      <section className="panel ai-panel"><div className="ai-heading"><div className="ai-symbol"><Sparkles size={19}/></div><div><h3>Wasel signals</h3><p>Read from the imported data</p></div><span className="ai-label">LIVE</span></div>
+        <div className="insight critical"><div className="insight-icon"><AlertTriangle size={17}/></div><div><b>{riskRows[0] ? `${riskRows[0].productName} may run out` : 'No stockout risk found'}</b><p>{riskRows[0] ? `${riskRows[0].warehouseName} holds ${num(riskRows[0].onHand)} units, about ${num(riskRows[0].daysOfCover,1)} days at the recent sales rate, against a ${riskRows[0].leadTimeDays}-day lead time.` : 'Every stocked pair covers its lead time.'}</p><small>{riskRows[0] ? `${riskRows[0].sku} · ${(RISK[riskRows[0].risk]||RISK.ok).label}` : ''}</small></div></div>
+        <div className="insight opportunity"><div className="insight-icon"><TrendingUp size={17}/></div><div><b>{replRows[0] ? `Order ${num(replRows[0].recommendedQty)} units of ${replRows[0].productName}` : 'Nothing to order'}</b><p>{replRows[0] ? `${replRows[0].warehouseName} would reach ${replenishment?.targetCoverDays || 30} days of cover; the line is worth ${money(replRows[0].orderValue)}.` : 'Stock covers the target cover days.'}</p><small>{replRows[0] ? `${replRows[0].sku} · ${(PRIORITY[replRows[0].priority]||PRIORITY.plan).label}` : ''}</small></div></div>
+        <button className="ai-button" onClick={()=>setPage('insights')}>Explore insights <ArrowUpRight size={16}/></button><div className="ai-disclaimer">Figures are calculated by SQL from the imported snapshot and sales file. No AI model is connected.</div></section>
+    </div>
+    <section className="panel orders-panel"><div className="panel-head"><div><h3>Replenishment suggestions</h3><p>What to order, how much, and what it costs</p></div><button className="text-btn" onClick={()=>setPage('orders')}>View all lines <ArrowUpRight size={15}/></button></div><ReplenTable rows={replRows.slice(0,3)}/></section>
+  </StatusBlock>;
+
+  const Inventory = ()=> <StatusBlock loading={loading} error={error} onRetry={reload}>
+    <section className="panel full-panel"><div className="panel-head"><div><h3>Items and stock</h3><p>Pairs that need a stock review, from /api/stockout-risk</p></div><button className="primary-btn" onClick={reload}>Refresh</button></div>
+    <div className="filter-row"><div className="filter-chip"><Filter size={15}/> All warehouses <ChevronDown size={14}/></div><div className="filter-chip">All statuses <ChevronDown size={14}/></div><span className="results-count">{riskRows.length} pairs shown · {num(risk?.pairsWithStock)} stocked · {num(risk?.pairsWithSales)} with sales</span></div>
+    <RiskTable rows={riskRows}/></section>
+  </StatusBlock>;
+
+  const Orders = ()=> <StatusBlock loading={loading} error={error} onRetry={reload}>
+    <section className="panel full-panel"><div className="panel-head"><div><h3>Replenishment</h3><p>Suggested quantities from /api/replenishment at {replenishment?.targetCoverDays || 30} days of target cover</p></div><button className="primary-btn" onClick={reload}>Refresh</button></div>
+    <div className="filter-row"><div className="filter-chip"><Filter size={15}/> All priorities <ChevronDown size={14}/></div><span className="results-count">{num(replenishment?.itemsToOrder)} lines · {num(replenishment?.totalUnits)} units · {money(replenishment?.totalOrderValue)}</span></div>
+    <ReplenTable rows={replRows}/></section>
+  </StatusBlock>;
+
   const Placeholder = ({kind})=><section className="panel empty-panel"><div className="empty-icon">{kind==='customers'?<Users/>:<Wallet/>}</div><h3>{kind==='customers'?'Customer management':'Track receivables'}</h3><p>This module is on the roadmap and will be built after the core inventory workflow is in place.</p><span className="status info">On the roadmap</span></section>;
-  const Insights = ()=><section className="panel full-panel"><div className="panel-head"><div><h3>Wasel AI Assistant</h3><p>Understand risks and review recommendations</p></div><span className="sample-tag">Demo mode</span></div><div className="ai-intro"><div className="ai-symbol large"><BrainCircuit size={28}/></div><div><h2>Clearer decisions based on your data</h2><p>This version shows examples only. Later, Wasel will analyze stock and sales files and show the reason, calculation, and data source behind each alert.</p></div></div><div className="recommendation"><div className="rec-top"><span className="status danger">Stock risk</span><small>Example · PR-1024</small></div><h3>Check sunflower oil stock before the next buying cycle</h3><p>Recorded stock is below the demo reorder point. Check the sales rate and supplier lead time before deciding how much to buy.</p><div className="rec-actions"><button className="primary-btn" onClick={()=>alert('You can approve recommendations once live data is connected.')}>Mark as reviewed</button><button className="secondary-btn" onClick={()=>alert('Calculation details will be available with the recommendation engine.')}>View calculation details</button></div></div><div className="ai-disclaimer">No AI model is connected yet. Real recommendations will only be available after reliable data is connected and the calculations are tested.</div></section>;
-  return <div className="app-shell"><Sidebar page={page} setPage={setPage} mobileOpen={mobileOpen} setMobileOpen={setMobileOpen}/>{mobileOpen&&<div className="scrim" onClick={()=>setMobileOpen(false)}/>}<main className="main-content"><Header title={title} query={query} setQuery={setQuery} showAlerts={showAlerts} setShowAlerts={setShowAlerts} setMobileOpen={setMobileOpen}/><div className="content">{page==='overview'?<Overview/>:page==='inventory'?<Inventory/>:page==='orders'?<Orders/>:page==='insights'?<Insights/>:<Placeholder kind={page}/>}<footer>© 2026 Wasel · Distribution Intelligence Platform <span>Prototype in development</span></footer></div></main></div>
+
+  const Insights = ()=> <StatusBlock loading={loading} error={error} onRetry={reload}>
+    <section className="panel full-panel"><div className="panel-head"><div><h3>Wasel AI Assistant</h3><p>Risks and recommendations calculated from the database</p></div><span className="sample-tag">Rules, not AI</span></div>
+    <div className="ai-intro"><div className="ai-symbol large"><BrainCircuit size={28}/></div><div><h2>Clearer decisions from your own figures</h2><p>Each signal below comes from a SQL query over the imported stock snapshot and sales file, with the rule stated so you can check it.</p></div></div>
+    <div className="recommendation"><div className="rec-top"><span className="status danger">Stock risk</span><small>{riskRows[0]?.sku || 'No item'}</small></div><h3>{riskRows[0] ? `${riskRows[0].productName} at ${riskRows[0].warehouseName}` : 'No stockout risk in this snapshot'}</h3><p>{riskRows[0] ? `${num(riskRows[0].onHand)} units on hand, ${num(riskRows[0].avgDailySales,2)} units sold per day over ${DAYS} days, so about ${num(riskRows[0].daysOfCover,1)} days of cover against a ${riskRows[0].leadTimeDays}-day lead time.` : ''}</p><p style={{color:'#64748b'}}>{risk?.rule}</p></div>
+    <div className="recommendation"><div className="rec-top"><span className="status warning">Replenishment</span><small>{replRows[0]?.sku || 'No line'}</small></div><h3>{replRows[0] ? `Order ${num(replRows[0].recommendedQty)} units of ${replRows[0].productName}` : 'Nothing to order'}</h3><p>{replenishment?.rule}</p></div>
+    <div className="ai-disclaimer">No AI model is connected. These are deterministic calculations over {num(risk?.pairsWithStock)} stocked pairs and {num(health?.warehouses?.length)} warehouses.</div></section>
+  </StatusBlock>;
+
+  return <div className="app-shell"><Sidebar page={page} setPage={setPage} mobileOpen={mobileOpen} setMobileOpen={setMobileOpen} alerts={needReview}/>{mobileOpen&&<div className="scrim" onClick={()=>setMobileOpen(false)}/>}<main className="main-content"><Header title={title} query={query} setQuery={setQuery} showAlerts={showAlerts} setShowAlerts={setShowAlerts} setMobileOpen={setMobileOpen} alertCount={alerts.length} alerts={alerts}/><div className="content">{page==='overview'?<Overview/>:page==='inventory'?<Inventory/>:page==='orders'?<Orders/>:page==='insights'?<Insights/>:<Placeholder kind={page}/>}<footer>© 2026 Wasel · Distribution Intelligence Platform <span>Reads the PostgreSQL database</span></footer></div></main></div>
 }
 createRoot(document.getElementById('root')).render(<App/>);
