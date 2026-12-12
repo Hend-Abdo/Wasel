@@ -62,7 +62,19 @@ Swagger UI is only enabled when `ASPNETCORE_ENVIRONMENT` is `Development`; the p
 dotnet build
 ```
 
-The first restore needs access to NuGet (it downloads `Swashbuckle.AspNetCore`). Database, authentication, file import, and integrations are planned, not implemented.
+The first restore needs access to NuGet (it downloads `Swashbuckle.AspNetCore`). The SQL Server schema, the EF Core migration and the CSV import pipeline now exist (see below); authentication, the recommendation engine and the API wiring beyond two read endpoints are not built yet.
+
+## Database
+The schema, the migration and the CSV import pipeline are described in [docs/SQL_LOAD.md](docs/SQL_LOAD.md).
+Short version:
+
+```bash
+cd backend/Wasel.Api
+dotnet ef database update
+dotnet run -- import --company "Wasel Demo Distribution" --warehouses warehouses.csv --stock stock.csv --sales sales.csv
+```
+
+Warehouses first, then stock, then sales. A sales file never creates products.
 
 ## Product direction
 
