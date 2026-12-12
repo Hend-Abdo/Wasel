@@ -40,6 +40,17 @@ builder.Services.AddScoped<StockHealthQuery>();
 builder.Services.AddScoped<StockoutRiskQuery>();
 builder.Services.AddScoped<ReplenishmentQuery>();
 builder.Services.AddScoped<AssistantService>();
+// The model is optional. With no key, AssistantService uses its deterministic router.
+var assistantOptions = builder.Configuration.GetSection("Assistant").Get<Wasel.Api.Assistant.LanguageModelOptions>()
+    ?? new Wasel.Api.Assistant.LanguageModelOptions();
+assistantOptions.ApiKey ??= Environment.GetEnvironmentVariable("WASEL_LLM_API_KEY");
+assistantOptions.BaseUrl ??= Environment.GetEnvironmentVariable("WASEL_LLM_BASE_URL");
+assistantOptions.Model ??= Environment.GetEnvironmentVariable("WASEL_LLM_MODEL");
+builder.Services.AddSingleton(assistantOptions);
+builder.Services.AddHttpClient<Wasel.Api.Assistant.LanguageModelClient>((sp, client) =>
+{
+    client.Timeout = TimeSpan.FromSeconds(30);
+});
 
 var app = builder.Build();
 
@@ -128,9 +139,16 @@ app.MapGet("/api/replenishment", async (WaselDbContext db, ReplenishmentQuery qu
 // so tool choice is a deterministic router - see AssistantService.
 // ---------------------------------------------------------------------------------------------
 
+app.MapGet("/api/assistant/status", (AssistantService assistant) => Results.Ok(new
+{
+    model = assistant.ModelDescription,
+    configured = assistant.ModelDescription != "none - deterministic router",
+    hint = "Set Assistant:ApiKey / Assistant:BaseUrl / Assistant:Model, or WASEL_LLM_API_KEY / WASEL_LLM_BASE_URL / WASEL_LLM_MODEL."
+}));
+
 app.MapGet("/api/assistant/tools", (AssistantService assistant) => Results.Ok(new
 {
-    model = "none - deterministic router",
+    model = assistant.ModelDescription,
     note = "Each tool runs a query against the database. A model, when configured, would choose among these tools and explain their results.",
     tools = assistant.Tools
 }));
