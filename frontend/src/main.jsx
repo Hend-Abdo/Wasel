@@ -281,6 +281,21 @@ function App(){
     </section>;
   };
 
+  // The assistant page is a workspace, not a chat window: the question on the left, the figures the
+  // tool returned underneath it, and the list of what it can answer on the right.
+  const TOOL_CATALOGUE = [
+    { tool:'stockout_risk', title:'Stockout risk', table:'StockSnapshot + SalesRecord',
+      ask:'Which products will run out first?' },
+    { tool:'replenishment', title:'Replenishment', table:'ReplenishmentQuery',
+      ask:'What should I order this week?' },
+    { tool:'slow_moving', title:'Slow moving', table:'SlowMovingQuery',
+      ask:'Which products are slow moving?' },
+    { tool:'excess_stock', title:'Excess stock', table:'ExcessStockQuery',
+      ask:'Where do we hold excess stock?' },
+    { tool:'stock_health', title:'Stock health', table:'StockHealthQuery',
+      ask:'What is the stock value on hand?' },
+  ];
+
   const Assistant = ()=>{
     const [question,setQuestion] = useState('');
     const [asked,setAsked] = useState(null);
@@ -291,7 +306,7 @@ function App(){
     const ask = async (text) => {
       const q = (text ?? question).trim();
       if (!q) return;
-      setBusy(true); setFailure(null); setAsked(q);
+      setBusy(true); setFailure(null); setAsked(q); setAnswer(null);
       try {
         const response = await fetch(`${API}/api/assistant/ask?asOf=${AS_OF}&days=${DAYS}&targetCoverDays=30`, {
           method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question: q })
@@ -307,34 +322,55 @@ function App(){
       }
     };
 
-    const suggestions = ['Which products will run out first?', 'What should I order?', 'What is the stock value on hand?'];
-    return <section className="panel full-panel">
-      <div className="panel-head"><div><h3>Wasel AI Assistant</h3><p>Answers calculated from the database, not from a model's memory</p></div><span className="sample-tag">No model configured</span></div>
-      <div style={{padding:'0 18px 18px'}}>
-        <div style={{display:'flex',gap:'8px',marginBottom:'10px'}}>
-          <input value={question} onChange={e=>setQuestion(e.target.value)} onKeyDown={e=>{if(e.key==='Enter')ask()}}
-                 placeholder="Ask about stockouts, what to order, or the stock value…"
-                 style={{flex:1,padding:'10px 12px',border:'1px solid #e2e8f0',borderRadius:'8px',font:'inherit'}}/>
-          <button className="primary-btn" disabled={busy||!question.trim()} onClick={()=>ask()}>{busy?'Thinking…':'Ask'}</button>
+    const rows = Array.isArray(answer?.data) ? answer.data : [];
+    const columns = rows.length ? Object.keys(rows[0]).slice(0, 5) : [];
+    const cell = (v) => v === null || v === undefined ? '—'
+      : typeof v === 'number' ? num(v, Number.isInteger(v) ? 0 : 2) : String(v);
+
+    return <>
+      <div className="welcome-row"><div><div className="eyebrow"><span className="live-dot"/> Reads the database on every question <span className="sample-tag">Snapshot {AS_OF}</span></div><h2>Ask the data</h2><p>Every figure below is the result of a query the backend ran. The assistant picks the query and explains what came back.</p></div></div>
+      <div className="assistant-grid">
+        <div>
+          <section className="panel">
+            <div className="panel-head"><div><h3>Your question</h3><p>Plain language. It maps to one of five queries.</p></div></div>
+            <div className="ask-row">
+              <input value={question} onChange={e=>setQuestion(e.target.value)} onKeyDown={e=>{if(e.key==='Enter')ask()}}
+                     placeholder="For example: which products are slow moving?" className="ask-input"/>
+              <button className="primary-btn" disabled={busy||!question.trim()} onClick={()=>ask()}>{busy?'Running…':'Ask'}</button>
+            </div>
+            {failure && <p className="ask-error"><AlertCircle size={15}/> {failure}</p>}
+            {!answer && !asked && !failure && <p className="ask-hint">Pick one of the five queries on the right to see it work.</p>}
+          </section>
+
+          {answer && <section className="panel answer-panel">
+            <div className="panel-head"><div><h3>{asked}</h3><p>Answered by <b>{answer.tool}</b> · {answer.model && answer.model.startsWith('none') ? 'rules engine, no model key' : answer.model}</p></div><span className="status info">{answer.tool}</span></div>
+            <p className="answer-text">{answer.answer}</p>
+            <div className="answer-facts">
+              <h4>Figures the query returned</h4>
+              <ul>{answer.facts.map((f,i)=><li key={i}>{f}</li>)}</ul>
+            </div>
+            {columns.length > 0 && <div className="table-wrap"><table><thead><tr>{columns.map(c=><th key={c}>{c.replace(/([A-Z])/g,' $1')}</th>)}</tr></thead><tbody>
+              {rows.slice(0,6).map((r,i)=><tr key={i}>{columns.map(c=><td key={c}>{cell(r[c])}</td>)}</tr>)}
+            </tbody></table></div>}
+            <p className="answer-source">Source: {answer.source}. No model is connected in this build, so the tool is chosen by rules; with a key, the model chooses the tool and the numbers still come from it.</p>
+          </section>}
         </div>
-        <div style={{display:'flex',gap:'8px',flexWrap:'wrap',marginBottom:'16px'}}>
-          {suggestions.map(q=><button key={q} className="filter-chip" onClick={()=>{setQuestion(q);ask(q)}}>{q}</button>)}
-        </div>
-        {failure && <div style={{color:'#b91c1c',marginBottom:'12px'}}><AlertCircle size={16}/> {failure}</div>}
-        {asked && !answer && !failure && <p style={{color:'#64748b'}}>Running the tool for “{asked}”…</p>}
-        {answer && <div className="recommendation">
-          <div className="rec-top"><span className="status info">Tool: {answer.tool}</span><small>{answer.model}</small></div>
-          <h3>{asked}</h3>
-          <p style={{fontSize:'15px',lineHeight:'1.55'}}>{answer.answer}</p>
-          <div style={{marginTop:'12px'}}>
-            <b style={{fontSize:'13px'}}>Figures the tool returned</b>
-            <ul style={{margin:'6px 0 0 18px',fontSize:'13px',color:'#334155'}}>{answer.facts.map((f,i)=><li key={i}>{f}</li>)}</ul>
-          </div>
-          <div className="ai-disclaimer">Source: {answer.source}. No model is connected in this build, so the assistant chooses one of three tools and writes the sentence around the figures that tool returned.</div>
-        </div>}
-        {!answer && !asked && <p style={{color:'#64748b',fontSize:'13px'}}>Pick a question above or type your own. Every number comes from /api/stock-health, /api/stockout-risk or /api/replenishment.</p>}
+
+        <aside className="panel tools-panel">
+          <div className="panel-head"><div><h3>What it can answer</h3><p>Five queries, the same ones the dashboard uses</p></div></div>
+          <ul className="tool-list">
+            {TOOL_CATALOGUE.map(t=><li key={t.tool}>
+              <button className="tool-item" onClick={()=>{setQuestion(t.ask);ask(t.ask)}}>
+                <span className="tool-title">{t.title}</span>
+                <span className="tool-ask">{t.ask}</span>
+                <span className="tool-source">{t.table}</span>
+              </button>
+            </li>)}
+          </ul>
+          <p className="answer-source">No model key is configured in this build. The assistant still answers, choosing the query by rules; add WASEL_LLM_API_KEY to let a model choose instead.</p>
+        </aside>
       </div>
-    </section>;
+    </>;
   };
 
   return <div className="app-shell"><Sidebar page={page} setPage={setPage} mobileOpen={mobileOpen} setMobileOpen={setMobileOpen} alerts={needReview}/>{mobileOpen&&<div className="scrim" onClick={()=>setMobileOpen(false)}/>}<main className="main-content"><Header title={title} query={query} setQuery={setQuery} showAlerts={showAlerts} setShowAlerts={setShowAlerts} setMobileOpen={setMobileOpen} alertCount={alerts.length} alerts={alerts}/><div className="content">{page==='overview'?<Overview/>:page==='inventory'?<Inventory/>:page==='slow'?<SlowMoving/>:page==='excess'?<ExcessStock/>:page==='orders'?<Orders/>:page==='import'?<ImportPage/>:page==='insights'?<Assistant/>:<Placeholder kind={page}/>}<footer>© 2026 Wasel · Distribution Intelligence Platform <span>Reads the PostgreSQL database</span></footer></div></main></div>
