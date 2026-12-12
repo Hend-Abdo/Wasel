@@ -203,6 +203,8 @@ cp .env.example .env            # fill in WASEL_JWT_KEY, WASEL_LLM_API_KEY, set 
 docker compose up -d            # PostgreSQL 16
 cd backend/Wasel.Api && dotnet ef database update
 python3 data/generate_demo_data.py
+# the import creates the company; run it before WASEL_SEED_DEMO so the demo owner joins that
+# company rather than creating a second one
 dotnet run -- import --company "Wasel Demo Distribution" \
   --warehouses ../../data/warehouses_to_create.csv \
   --stock ../../data/stock_2026-09-30.csv \
@@ -210,6 +212,12 @@ dotnet run -- import --company "Wasel Demo Distribution" \
 dotnet run                      # API on http://localhost:5000
 cd ../../frontend && npm install && npm run dev
 ```
+
+### Password resets
+
+There is no email service behind this deployment, so a reset never sends mail. The owner opens the Team page, picks a member and issues a one-time code. The code is ten characters in four-three-two groups, shown once, expires after 30 minutes, works once, and five wrong tries burn it. Only a hash of it is stored, so the database cannot be turned back into a reset. The owner hands the code over themselves and the person sets a new password from the "Set a new password" link on the sign-in screen. Anyone already signed in can change their own password with their current one. Every issue, completion and change writes an audit row.
+
+If you later wire up a mail provider, the endpoint to replace is `POST /api/auth/users/{userId}/reset-code`; the code format, expiry and single-use rules are all in `Endpoints/AuthEndpoints.cs`.
 
 ### Test it
 
@@ -225,9 +233,8 @@ detail, all five CSV exports, duplicate-import refusal, role enforcement, and cr
 ```bash
 cd backend/Wasel.Api.Tests && dotnet test
 ```
+
 35 xunit tests, no database needed: the password hasher (a correct password verifies, a wrong one never
 does, two hashes of the same password differ, a malformed stored hash fails closed) and the assistant
 router (which tool each English and Arabic question maps to, and which tool wins when a question fits
 two). The HTTP checks in `scripts/verify-api.sh` cover the parts that need a live database.
-
-
