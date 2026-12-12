@@ -3,6 +3,7 @@ using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Wasel.Api.Data;
 using Wasel.Api.Import;
+using Wasel.Api.Assistant;
 using Wasel.Api.Queries;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -38,6 +39,7 @@ builder.Services.AddScoped<ImportService>();
 builder.Services.AddScoped<StockHealthQuery>();
 builder.Services.AddScoped<StockoutRiskQuery>();
 builder.Services.AddScoped<ReplenishmentQuery>();
+builder.Services.AddScoped<AssistantService>();
 
 var app = builder.Build();
 
@@ -118,6 +120,31 @@ app.MapGet("/api/replenishment", async (WaselDbContext db, ReplenishmentQuery qu
     var date = asOf ?? DateTime.UtcNow.Date;
     var result = await query.RunAsync(demoCompanyId, date, days ?? 92, targetCoverDays ?? 30, take ?? 50);
     return Results.Ok(result);
+});
+
+// ---------------------------------------------------------------------------------------------
+// The assistant. It answers only from the tools below, which run the same queries the dashboard
+// uses; no figure in an answer is written by a model. No model provider is configured in this build,
+// so tool choice is a deterministic router - see AssistantService.
+// ---------------------------------------------------------------------------------------------
+
+app.MapGet("/api/assistant/tools", (AssistantService assistant) => Results.Ok(new
+{
+    model = "none - deterministic router",
+    note = "Each tool runs a query against the database. A model, when configured, would choose among these tools and explain their results.",
+    tools = assistant.Tools
+}));
+
+app.MapPost("/api/assistant/ask", async (AssistantQuestion body, WaselDbContext db, AssistantService assistant,
+    DateTime? asOf, int? days, int? targetCoverDays) =>
+{
+    db.TenantCompanyId = demoCompanyId;
+    if (string.IsNullOrWhiteSpace(body.Question))
+        return Results.BadRequest(new { error = "Ask a question about stock health, stockout risk or replenishment." });
+
+    var date = asOf ?? DateTime.UtcNow.Date;
+    var answer = await assistant.AskAsync(demoCompanyId, date, days ?? 92, body.Question, targetCoverDays ?? 30);
+    return Results.Ok(answer);
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -273,3 +300,6 @@ app.MapGet("/api/replenishment/export", async (WaselDbContext db, ReplenishmentQ
 
 app.Run();
 return 0;
+
+/// <summary>The question body for POST /api/assistant/ask.</summary>
+public sealed record AssistantQuestion(string Question);
