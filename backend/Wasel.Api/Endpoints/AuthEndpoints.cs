@@ -11,6 +11,7 @@ public sealed record LoginRequest(string Email, string Password);
 public sealed record CreateUserRequest(string Email, string DisplayName, string Password, string Role);
 public sealed record ResetPasswordRequest(string Email, string Code, string NewPassword);
 public sealed record ChangePasswordRequest(string CurrentPassword, string NewPassword);
+public sealed record ChangeRoleRequest(string Role);
 
 public sealed record UserView(int UserId, string Email, string DisplayName, string Role, bool IsActive, DateTime? LastLoginAt);
 public sealed record SessionView(string Token, DateTime ExpiresAt, UserView User, int CompanyId, string CompanyName);
@@ -224,8 +225,10 @@ public static class AuthEndpoints
                 return Results.BadRequest(new { error = "You cannot deactivate your own membership." });
 
             db.TenantCompanyId = tenant.CompanyId;
-            var membership = await db.CompanyUsers.FirstOrDefaultAsync(c => c.CompanyId == tenant.CompanyId && c.UserId == userId);
+            var membership = await db.CompanyUsers.Include(c => c.User).FirstOrDefaultAsync(c => c.CompanyId == tenant.CompanyId && c.UserId == userId);
             if (membership is null) return Results.NotFound(new { error = "That person is not in your company." });
+            if (IsSystemAccount(membership.User?.Email))
+                return Results.BadRequest(new { error = "The import account cannot be deactivated: imports would stop working." });
             membership.IsActive = false;
             await db.SaveChangesAsync();
             return Results.Ok(new { userId, active = false });
@@ -242,8 +245,85 @@ public static class AuthEndpoints
             var membership = await db.CompanyUsers.FirstOrDefaultAsync(c => c.CompanyId == tenant.CompanyId && c.UserId == userId);
             if (membership is null) return Results.NotFound(new { error = "That person is not in your company." });
             membership.IsActive = true;
+            var code = OneTimeCode();
+            db.PasswordResets.Add(new PasswordReset
+            {
+                UserId = userId,
+                CodeHash = PasswordHasher.Hash(code.Replace("-", string.Empty)),
+                ExpiresAt = DateTime.SpecifyKind(DateTime.UtcNow.AddMinutes(30), DateTimeKind.Unspecified),
+                IssuedByUserId = tenant.UserId,
+                CreatedAt = DateTime.SpecifyKind(DateTime.UtcNow, DateTimeKind.Unspecified)
+            });
             await db.SaveChangesAsync();
-            return Results.Ok(new { userId, active = true });
+            return Results.Ok(new { userId, active = true, code, expiresAt = DateTime.UtcNow.AddMinutes(30) });
+        }).RequireAuthorization("OwnerOnly");
+
+        // A person's role can be changed later, but never in a way that leaves the company without an
+        // active owner, and never your own role: an owner who demotes themselves locks everyone out.
+        app.MapPost("/api/auth/users/{userId:int}/role", async (int userId, ChangeRoleRequest body, HttpContext http, WaselDbContext db) =>
+        {
+            var tenant = TenantContext.FromClaims(http.User);
+            if (tenant is null) return Results.Unauthorized();
+            if (!tenant.IsOwner)
+                return Results.Json(new { error = "Only the owner can change a role." }, statusCode: 403);
+            if (userId == tenant.UserId)
+                return Results.BadRequest(new { error = "You cannot change your own role." });
+            if (!Enum.TryParse<CompanyRole>(body.Role, true, out var role))
+                return Results.BadRequest(new { error = "That role does not exist." });
+
+            db.TenantCompanyId = tenant.CompanyId;
+            var membership = await db.CompanyUsers.FirstOrDefaultAsync(c => c.CompanyId == tenant.CompanyId && c.UserId == userId);
+            if (membership is null) return Results.NotFound(new { error = "That person is not in your company." });
+
+            if (membership.Role == CompanyRole.Owner && role != CompanyRole.Owner)
+            {
+                var owners = await db.CompanyUsers.CountAsync(c => c.CompanyId == tenant.CompanyId && c.Role == CompanyRole.Owner && c.IsActive);
+                if (owners <= 1)
+                    return Results.BadRequest(new { error = "The company needs at least one active owner." });
+            }
+
+            var before = membership.Role.ToString();
+            membership.Role = role;
+            db.AuditLogs.Add(new AuditLog
+            {
+                CompanyId = tenant.CompanyId,
+                ActorType = ActorType.User,
+                ActorUserId = tenant.UserId,
+                EventType = "user.role.changed",
+                EntityType = "CompanyUser",
+                EntityId = userId,
+                DetailsJson = $"{{\"from\":\"{before}\",\"to\":\"{role}\"}}",
+                OccurredAt = DateTime.SpecifyKind(DateTime.UtcNow, DateTimeKind.Unspecified)
+            });
+            await db.SaveChangesAsync();
+            return Results.Ok(new { userId, role = role.ToString() });
+        }).RequireAuthorization("OwnerOnly");
+
+        // Removing a person from the company keeps their account, so their history and audit rows stay
+        // attached, but they can no longer sign in to this company.
+        app.MapDelete("/api/auth/users/{userId:int}", async (int userId, HttpContext http, WaselDbContext db) =>
+        {
+            var tenant = TenantContext.FromClaims(http.User);
+            if (tenant is null) return Results.Unauthorized();
+            if (!tenant.IsOwner)
+                return Results.Json(new { error = "Only the owner can remove a member." }, statusCode: 403);
+            if (userId == tenant.UserId)
+                return Results.BadRequest(new { error = "You cannot remove your own membership." });
+
+            db.TenantCompanyId = tenant.CompanyId;
+            var membership = await db.CompanyUsers.Include(c => c.User).FirstOrDefaultAsync(c => c.CompanyId == tenant.CompanyId && c.UserId == userId);
+            if (membership is null) return Results.NotFound(new { error = "That person is not in your company." });
+            if (IsSystemAccount(membership.User?.Email))
+                return Results.BadRequest(new { error = "The import account cannot be removed." });
+            if (membership.Role == CompanyRole.Owner)
+            {
+                var owners = await db.CompanyUsers.CountAsync(c => c.CompanyId == tenant.CompanyId && c.Role == CompanyRole.Owner && c.IsActive);
+                if (owners <= 1)
+                    return Results.BadRequest(new { error = "The company needs at least one active owner." });
+            }
+            db.CompanyUsers.Remove(membership);
+            await db.SaveChangesAsync();
+            return Results.Ok(new { userId, removed = true });
         }).RequireAuthorization("OwnerOnly");
 
         // ---------------------------------------------------------------- password reset
@@ -382,6 +462,10 @@ public static class AuthEndpoints
 
 
     /// <summary>A ten-character code from an alphabet without look-alike letters, shown as XXXX-XXXX-XX.</summary>
+    // The account the CSV import runs as. Deactivating or removing it would silently stop imports.
+    private static bool IsSystemAccount(string? email)
+        => string.Equals((email ?? string.Empty).Trim(), "system@wasel.local", StringComparison.OrdinalIgnoreCase);
+
     private static string OneTimeCode()
     {
         const string alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
