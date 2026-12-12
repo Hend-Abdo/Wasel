@@ -67,13 +67,15 @@ The first restore needs access to NuGet (it downloads `Swashbuckle.AspNetCore`).
 ## Database
 
 Wasel runs on PostgreSQL 16. The schema, the migration, the import pipeline and every query are described in
-[docs/SQL_LOAD.md](docs/SQL_LOAD.md). Requirements: Docker for the database, and the .NET 8 SDK.
+[docs/SQL_LOAD.md](docs/SQL_LOAD.md). Requirements: Docker for the database, the .NET 8 SDK, and Python 3 if you want to generate the demo data
+file yourself (the script needs no packages).
 
 ```bash
 # 1. the database: PostgreSQL 16, database/user/password all "wasel"
 docker compose up -d
 
-# 2. the schema
+# 2. the schema (install the EF tool once if "dotnet ef" is not a known command)
+dotnet tool install --global dotnet-ef --version 8.0.11
 cd backend/Wasel.Api
 dotnet ef database update
 
