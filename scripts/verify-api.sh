@@ -165,6 +165,11 @@ check "second company sees no imports" 0 "$(code "$BASE/api/imports" -H "$OAUTH"
 check "second company cannot read the first company's import batch" 404 "$(code "$BASE/api/imports/$BATCH" -H "$OAUTH")"
 check "second company's excess report is empty" 0 "$(code "$BASE/api/excess-stock" -H "$OAUTH" >/dev/null; jqv '.pairsOverTarget')"
 
+# The supervisor this run created is removed again, so repeated runs do not pile up team members.
+if [ -n "${SUPID:-}" ] && [ -n "${AUTH:-}" ]; then
+  code -X DELETE "$BASE/api/auth/users/$SUPID" -H "$AUTH" >/dev/null 2>&1 || true
+fi
+
 echo
 echo "passed $PASS, failed $FAIL"
 [ "$FAIL" -eq 0 ]
