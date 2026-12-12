@@ -1,0 +1,221 @@
+# Wasel — Distribution Intelligence Platform
+
+Wasel is an early-stage AI-assisted operations platform for Egyptian wholesale and distribution companies.
+
+## Current repository structure
+
+- `frontend/`: React + Vite frontend (`index.html`, `package.json`, `package-lock.json`, `vite.config.js`, `src/`).
+- `backend/Wasel.Api/`: ASP.NET Core 8 Web API starter.
+- `docs/`: project documentation.
+  - [`docs/PRODUCT_BRIEF.md`](docs/PRODUCT_BRIEF.md): MVP scope and product direction.
+  - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): current and planned technical architecture.
+  - [`docs/DATABASE_DESIGN.md`](docs/DATABASE_DESIGN.md): proposed SQL Server database design for the MVP (draft for review, not implemented).
+  - [`docs/CLAUDE_FIRST_TASK.md`](docs/CLAUDE_FIRST_TASK.md): initial review brief for coding assistants.
+- `CLAUDE.md`: product and implementation rules for coding assistants (kept in the repository root).
+- `.github/workflows/ci.yml`: CI that builds the frontend (in `frontend/`) and the backend (in `backend/Wasel.Api/`).
+
+## Current milestone
+
+The frontend is a prototype using clearly labelled sample data; it does not call the API yet. The API now reads a real PostgreSQL database: the schema, the EF Core migration and the CSV import pipeline work, and four endpoints return figures calculated from the imported data. Authentication, the recommendation engine and the AI assistant are not built. The demo dataset is generated (see [`data/DERIVATION.md`](data/DERIVATION.md)), so nothing here is a real company's data. Do not use these figures for business decisions.
+
+## Run the frontend
+
+Requirements: Node.js 20.19+ or 22.12+ (required by Vite 8).
+
+From the repository root:
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Open http://localhost:5173. The dev server is pinned to this port because the API's CORS policy only allows this exact origin; if the port is already in use, Vite exits with an error instead of switching ports. Open the app at `localhost`, not `127.0.0.1`: browsers treat `http://127.0.0.1:5173` as a different origin and block its requests to the API.
+
+To check that the production build works (from `frontend/`):
+
+```bash
+npm run build
+```
+
+## Run the backend
+
+Requirements: .NET 8 SDK.
+
+From the repository root:
+
+```bash
+cd backend/Wasel.Api
+dotnet restore
+dotnet run
+```
+
+There is no `launchSettings.json` or URL configuration, so the API listens on `http://localhost:5000` (HTTP only) in the Production environment by default. Check it with:
+
+```bash
+curl http://localhost:5000/api/health
+```
+
+Swagger UI is only enabled when `ASPNETCORE_ENVIRONMENT` is `Development`; the project has no `launchSettings.json`, so set it yourself if you need Swagger, for example `ASPNETCORE_ENVIRONMENT=Development dotnet run` (macOS/Linux). To check that the project compiles:
+
+```bash
+dotnet build
+```
+
+The first restore needs access to NuGet (it downloads `Swashbuckle.AspNetCore`). The SQL Server schema, the EF Core migration and the CSV import pipeline now exist (see below); authentication, the recommendation engine and the API wiring beyond two read endpoints are not built yet.
+
+## Database
+
+Wasel runs on PostgreSQL 16. The schema, the migration, the import pipeline and every query are described in
+[docs/SQL_LOAD.md](docs/SQL_LOAD.md). Requirements: Docker for the database, the .NET 8 SDK, and Python 3 if you want to generate the demo data
+file yourself (the script needs no packages).
+
+```bash
+# 1. the database: PostgreSQL 16, database/user/password all "wasel"
+docker compose up -d
+
+# 2. the schema (install the EF tool once if "dotnet ef" is not a known command)
+dotnet tool install --global dotnet-ef --version 8.0.11
+cd backend/Wasel.Api
+dotnet ef database update
+
+# 3. the demo data: write the three CSV files once, then load them (warehouses first, then stock, then sales)
+python3 ../../data/generate_demo_data.py
+dotnet run -- import --company "Wasel Demo Distribution" \
+  --warehouses ../../data/warehouses_to_create.csv \
+  --stock ../../data/stock_2026-09-30.csv \
+  --sales ../../data/sales_2026-07-01_to_2026-09-30.csv \
+  --asof 2026-09-30 --days 92
+
+# 4. run it and read the numbers
+dotnet run
+curl "http://localhost:5000/api/stock-health?asOf=2026-09-30&days=92"
+```
+
+A sales file never creates products, so stock comes before sales.
+
+The endpoints, all read-only and all calculated from the database:
+
+| Endpoint | What it answers |
+|---|---|
+| `GET /api/health` | Is the API up, and which provider and database is it talking to. |
+| `GET /api/imports` | Which files were imported, their row counts, status and commit time. |
+| `GET /api/stock-health?asOf=2026-09-30&days=92` | Per warehouse: units on hand, stock value, how many products sit below their minimum, how many had no sale, days of cover. |
+| `GET /api/stockout-risk?asOf=2026-09-30&days=92&take=50` | Product/warehouse pairs that run out before a replacement can arrive, banded out/critical/high/medium/ok. |
+| `GET /api/replenishment?asOf=2026-09-30&days=92&targetCoverDays=30&take=50` | What to order, how much, and what it costs, with an urgent/soon/plan priority. |
+| `GET /api/slow-moving?asOf=2026-09-30&days=92&slowCoverDays=180&take=50` | Stock that is not selling: pairs with no sale in the window, or more than `slowCoverDays` of cover, with the capital tied up in them and the date each last sold. |
+| `GET /api/excess-stock?asOf=2026-09-30&days=92&targetCoverDays=90&take=50` | Units held above `targetCoverDays` of cover, valued at cost. Pairs that sold nothing are left out; they are the slow-moving report's business. |
+| `GET /api/assistant/tools` | The five tools the assistant can call, and their parameters. |
+| `POST /api/assistant/ask` | Body `{"question": "..."}`. Answers from one of the five tools; every figure in the answer comes from the database. |
+| `POST /api/imports/preview?type=stock` | Upload a CSV as `multipart/form-data` (field `file`). Validates it with the same rules as the loader, then rolls back, so nothing is written. `type=sales` for a sales file. |
+| `POST /api/imports?type=stock` | Upload and commit the same file. A file with any error row is validated but never committed. |
+| `GET /api/stock-health/export?asOf=2026-09-30&days=92` | The same stock health table as a CSV, with a totals row, for a review file. |
+| `GET /api/replenishment/export?asOf=2026-09-30&days=92&targetCoverDays=30&priority=urgent` | The replenishment list as a CSV a buyer can check and approve. The file starts with the parameters it was produced with, so it can be audited later. |
+
+Every report takes `asOf`; leave it out and the API uses the newest stock snapshot in the database, not today's date, so a fresh install returns the demo period's numbers rather than an empty report.
+
+### The assistant
+
+`POST /api/assistant/ask` answers questions about stockouts, what to order, slow-moving stock, excess stock and stock value. The model,
+when one is configured, can only answer through five tools that run the same queries the dashboard
+uses, so no figure can be invented: the answer carries the tool that produced it and the facts it
+returned.
+
+**No model key is configured in this build.** Without one the assistant uses a deterministic router over
+the same five tools, and `GET /api/assistant/status` reports `configured: false`. To connect a model,
+set one of these and restart the API:
+
+| Setting | Environment variable | Example |
+|---|---|---|
+| `Assistant:BaseUrl` | `WASEL_LLM_BASE_URL` | `https://api.openai.com/v1` |
+| `Assistant:Model` | `WASEL_LLM_MODEL` | `gpt-4.1-mini` |
+| `Assistant:ApiKey` | `WASEL_LLM_API_KEY` | your provider key |
+
+Any provider that speaks the OpenAI chat-completions shape works the same way: OpenAI, Azure OpenAI,
+OpenRouter, Groq, Together, Mistral, or a local Ollama or vLLM endpoint. The client is in
+`backend/Wasel.Api/Assistant/LanguageModelClient.cs`; it sends the tool definitions, runs whichever tool
+the model asks for, and sends the result back. If the provider fails, the assistant falls back to the
+deterministic router and says so in the answer's `model` field.
+
+The connection string is `ConnectionStrings:Wasel` in `backend/Wasel.Api/appsettings.json`, or the
+`WASEL_CONNECTION` environment variable. `Database:Provider` (or `WASEL_PROVIDER`) selects `Postgres` (default)
+or `SqlServer`. The demo files are generated by `data/generate_demo_data.py`; see
+[`data/DERIVATION.md`](data/DERIVATION.md).
+
+## Product direction
+
+Start with a focused workflow: inventory risk and demand visibility for distributors. Expand only after validating the workflow with real operators.
+
+---
+
+## Phase 2: sign-in, roles, the Gemini assistant, and the inventory API
+
+### What changed
+
+- **Authentication.** Register a company (`POST /api/auth/register`), sign in (`POST /api/auth/login`),
+  and the API returns an HS256 JWT carrying the user, their company and their role. Passwords are
+  hashed with PBKDF2-HMAC-SHA256 (210,000 iterations, per-password salt); five failed attempts lock
+  the account for 15 minutes. Every data endpoint requires the token.
+- **Roles.** `Owner`, `OperationsManager`, `WarehouseManager`, `SalesSupervisor`. Reports and the
+  assistant are readable by all four; imports need Owner/Operations/warehouse management; adding or
+  deactivating people is Owner only.
+- **Tenant isolation.** The company comes from the token and nowhere else. The EF query filters on
+  `WaselDbContext` are the second line of defence. A second company sees zero rows and cannot fetch
+  another company's product or import batch (404), which `scripts/verify-api.sh` checks.
+- **The assistant is a real tool-calling agent.** With `WASEL_LLM_*` set it calls Google Gemini's
+  native `generateContent` API with the five tools (`stock_health`, `stockout_risk`,
+  `replenishment`, `slow_moving`, `excess_stock`). The model chooses the tool and writes the
+  explanation; every figure comes from the tool result. The model can pass `days`,
+  `target_cover_days`, `slow_cover_days` and `as_of` to a tool. It answers in English or Arabic,
+  keeps the thread for follow-ups, says plainly when data is unavailable, and never executes a
+  purchase. Without a key (or if the provider fails) the deterministic router answers instead.
+- **Inventory API.** `GET /api/products` (search, category, warehouse, status, sort, paging),
+  `GET /api/products/{id}` (per-warehouse stock), `GET /api/warehouses`.
+- **Import integrity.** A file whose SHA-256 fingerprint already belongs to the company is refused
+  with `409` and the existing batch id, instead of a database constraint error. `GET /api/imports/{id}`
+  returns the batch with its issues and sample rows.
+- **Exports.** `stock-health`, `replenishment`, `stockout-risk`, `slow-moving`, `excess-stock`.
+- **Frontend.** Sign-in and registration screens, a token-carrying API client, a real Inventory page
+  with filters and a per-warehouse panel, import history with batch detail, an assistant thread that
+  keeps context, and a CSV button on every report. The approved visual design is unchanged.
+
+### Environment variables
+
+See `.env.example`. The API reads:
+
+| Variable | Purpose |
+| --- | --- |
+| `WASEL_CONNECTION` | PostgreSQL connection string |
+| `WASEL_JWT_KEY` | JWT signing key (any long random string). Without it a random key is generated per process and tokens stop working on restart. |
+| `WASEL_SEED_DEMO` / `WASEL_SEED_OWNER_EMAIL` / `WASEL_SEED_OWNER_PASSWORD` | Optional local seed of one owner account. Off unless `true`. |
+| `WASEL_LLM_PROVIDER` | `gemini` (native API) or `openai` (any OpenAI-compatible endpoint) |
+| `WASEL_LLM_MODEL` | e.g. `gemini-flash-latest` |
+| `WASEL_LLM_BASE_URL` | e.g. `https://generativelanguage.googleapis.com/v1beta` |
+| `WASEL_LLM_API_KEY` | the provider key. Backend only, never a `VITE_` variable. |
+| `WASEL_LLM_THINKING` | `low`, `high`, or empty for the model default |
+
+The frontend reads only `VITE_API_URL`.
+
+### Run it
+
+```bash
+cp .env.example .env            # fill in WASEL_JWT_KEY, WASEL_LLM_API_KEY, set WASEL_SEED_DEMO=true
+docker compose up -d            # PostgreSQL 16
+cd backend/Wasel.Api && dotnet ef database update
+python3 data/generate_demo_data.py
+dotnet run -- import --company "Wasel Demo Distribution" \
+  --warehouses ../../data/warehouses_to_create.csv \
+  --stock ../../data/stock_2026-09-30.csv \
+  --sales ../../data/sales_2026-07-01_to_2026-09-30.csv
+dotnet run                      # API on http://localhost:5000
+cd ../../frontend && npm install && npm run dev
+```
+
+### Test it
+
+```bash
+scripts/verify-api.sh http://localhost:5000 owner@wasel.local 'your-demo-password'
+```
+
+50 checks over HTTP: unauthenticated requests refused, reports and figures, inventory search and
+detail, all five CSV exports, duplicate-import refusal, role enforcement, and cross-company isolation.
