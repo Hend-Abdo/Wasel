@@ -27,7 +27,9 @@ public static class ImportCli
         var importService = new ImportService(db);
         var stockHealth = new StockHealthQuery(db);
 
-        if (db.Database.IsSqlServer())
+        // PostgreSQL is migrated with the checked-in migration. SQL Server has no migration in this
+        // repository (its schema is docs/sql/InitialCreate.sql), so it is created straight from the model.
+        if (db.Database.IsNpgsql())
             await db.Database.MigrateAsync();
         else
             await db.Database.EnsureCreatedAsync();
