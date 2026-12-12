@@ -5,6 +5,7 @@ using Wasel.Api.Data;
 using Wasel.Api.Import;
 using Wasel.Api.Assistant;
 using Wasel.Api.Queries;
+using Wasel.Api.Domain;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -39,6 +40,8 @@ builder.Services.AddScoped<ImportService>();
 builder.Services.AddScoped<StockHealthQuery>();
 builder.Services.AddScoped<StockoutRiskQuery>();
 builder.Services.AddScoped<ReplenishmentQuery>();
+builder.Services.AddScoped<SlowMovingQuery>();
+builder.Services.AddScoped<ExcessStockQuery>();
 builder.Services.AddScoped<AssistantService>();
 // The model is optional. With no key, AssistantService uses its deterministic router.
 var assistantOptions = builder.Configuration.GetSection("Assistant").Get<Wasel.Api.Assistant.LanguageModelOptions>()
@@ -76,7 +79,7 @@ app.MapGet("/api/health", async (WaselDbContext db) =>
         version = "0.3.0",
         provider = db.Database.ProviderName,
         databaseReachable = canConnect,
-        note = "Reads the Wasel database. Endpoints: /api/imports, /api/stock-health, /api/stockout-risk, /api/replenishment."
+        note = "Reads the Wasel database. Endpoints: /api/imports, /api/stock-health, /api/stockout-risk, /api/replenishment, /api/slow-moving, /api/excess-stock."
     });
 });
 
@@ -111,7 +114,7 @@ app.MapGet("/api/imports", async (WaselDbContext db) =>
 app.MapGet("/api/stock-health", async (WaselDbContext db, StockHealthQuery query, DateTime? asOf, int? days) =>
 {
     db.TenantCompanyId = demoCompanyId;
-    var date = asOf ?? DateTime.UtcNow.Date;
+    var date = asOf ?? await LatestAsOfDate(db, demoCompanyId);
     var result = await query.RunAsync(demoCompanyId, date, days ?? 90);
     return Results.Ok(result);
 });
@@ -119,7 +122,7 @@ app.MapGet("/api/stock-health", async (WaselDbContext db, StockHealthQuery query
 app.MapGet("/api/stockout-risk", async (WaselDbContext db, StockoutRiskQuery query, DateTime? asOf, int? days, int? take) =>
 {
     db.TenantCompanyId = demoCompanyId;
-    var date = asOf ?? DateTime.UtcNow.Date;
+    var date = asOf ?? await LatestAsOfDate(db, demoCompanyId);
     var result = await query.RunAsync(demoCompanyId, date, days ?? 92, take ?? 50);
     return Results.Ok(result);
 });
@@ -128,8 +131,26 @@ app.MapGet("/api/replenishment", async (WaselDbContext db, ReplenishmentQuery qu
     int? targetCoverDays, int? take) =>
 {
     db.TenantCompanyId = demoCompanyId;
-    var date = asOf ?? DateTime.UtcNow.Date;
+    var date = asOf ?? await LatestAsOfDate(db, demoCompanyId);
     var result = await query.RunAsync(demoCompanyId, date, days ?? 92, targetCoverDays ?? 30, take ?? 50);
+    return Results.Ok(result);
+});
+
+app.MapGet("/api/slow-moving", async (WaselDbContext db, SlowMovingQuery query, DateTime? asOf, int? days,
+    int? slowCoverDays, int? take) =>
+{
+    db.TenantCompanyId = demoCompanyId;
+    var date = asOf ?? await LatestAsOfDate(db, demoCompanyId);
+    var result = await query.RunAsync(demoCompanyId, date, days ?? 92, slowCoverDays ?? 180, take ?? 50);
+    return Results.Ok(result);
+});
+
+app.MapGet("/api/excess-stock", async (WaselDbContext db, ExcessStockQuery query, DateTime? asOf, int? days,
+    int? targetCoverDays, int? take) =>
+{
+    db.TenantCompanyId = demoCompanyId;
+    var date = asOf ?? await LatestAsOfDate(db, demoCompanyId);
+    var result = await query.RunAsync(demoCompanyId, date, days ?? 92, targetCoverDays ?? 90, take ?? 50);
     return Results.Ok(result);
 });
 
@@ -160,7 +181,7 @@ app.MapPost("/api/assistant/ask", async (AssistantQuestion body, WaselDbContext 
     if (string.IsNullOrWhiteSpace(body.Question))
         return Results.BadRequest(new { error = "Ask a question about stock health, stockout risk or replenishment." });
 
-    var date = asOf ?? DateTime.UtcNow.Date;
+    var date = asOf ?? await LatestAsOfDate(db, demoCompanyId);
     var answer = await assistant.AskAsync(demoCompanyId, date, days ?? 92, body.Question, targetCoverDays ?? 30);
     return Results.Ok(answer);
 });
@@ -249,7 +270,7 @@ static string Csv(string? value)
 app.MapGet("/api/stock-health/export", async (WaselDbContext db, StockHealthQuery query, DateTime? asOf, int? days) =>
 {
     db.TenantCompanyId = demoCompanyId;
-    var date = asOf ?? DateTime.UtcNow.Date;
+    var date = asOf ?? await LatestAsOfDate(db, demoCompanyId);
     var result = await query.RunAsync(demoCompanyId, date, days ?? 90);
 
     var csv = new StringBuilder();
@@ -286,7 +307,7 @@ app.MapGet("/api/replenishment/export", async (WaselDbContext db, ReplenishmentQ
     int? targetCoverDays, string? priority) =>
 {
     db.TenantCompanyId = demoCompanyId;
-    var date = asOf ?? DateTime.UtcNow.Date;
+    var date = asOf ?? await LatestAsOfDate(db, demoCompanyId);
     var result = await query.RunAsync(demoCompanyId, date, days ?? 92, targetCoverDays ?? 30, take: 100000);
     var items = string.IsNullOrWhiteSpace(priority)
         ? result.Items
@@ -320,4 +341,14 @@ app.Run();
 return 0;
 
 /// <summary>The question body for POST /api/assistant/ask.</summary>
+// Every report is as-of a stock snapshot date, and the demo data is a fixed period, so a caller that
+// does not name a date gets the newest snapshot in the database rather than today's empty one.
+static async Task<DateTime> LatestAsOfDate(WaselDbContext db, int companyId)
+{
+    var latest = await db.StockSnapshots.AsNoTracking()
+        .Where(s => s.CompanyId == companyId && s.RecordStatus == RecordStatus.Active)
+        .MaxAsync(s => (DateTime?)s.AsOfDate);
+    return latest ?? DateTime.UtcNow.Date;
+}
+
 public sealed record AssistantQuestion(string Question);
