@@ -162,7 +162,8 @@ function App(){
     return list;
   },[loading,error,needReview,riskRows,replenishment]);
 
-  const Metric = ({label,value,sub,icon:Icon,kind='up',note})=><div className="metric-card"><div className="metric-top"><span>{label}</span><div className="metric-icon"><Icon size={19}/></div></div><div className="metric-value">{value}</div><div className="metric-foot"><span className={`change ${kind}`}>{kind==='up'?<ArrowUpRight size={14}/>:<ArrowDownRight size={14}/>} {note}</span><span>{sub}</span></div></div>;
+  // No trend arrows: this build has one snapshot, so an arrow would imply a comparison that does not exist.
+  const Metric = ({label,value,sub,icon:Icon,note})=><div className="metric-card"><div className="metric-top"><span>{label}</span><div className="metric-icon"><Icon size={19}/></div></div><div className="metric-value">{value}</div><div className="metric-foot"><span className="change">{note}</span><span>{sub}</span></div></div>;
 
   const RiskTable = ({rows})=><div className="table-wrap"><table><thead><tr><th>Item</th><th>Warehouse</th><th>On hand</th><th>Days of cover</th><th>Lead time</th><th>Status</th></tr></thead><tbody>{rows.map(r=><tr key={`${r.warehouseCode}-${r.sku}`}><td><div className="product-cell"><div className="product-thumb"><Package size={17}/></div><div><b>{r.productName}</b><small>{r.sku} · {r.category || 'Uncategorised'}</small></div></div></td><td>{r.warehouseName}</td><td><b>{num(r.onHand)}</b> units</td><td>{num(r.daysOfCover,1)} d</td><td>{r.leadTimeDays} d</td><td><span className={`status ${(RISK[r.risk]||RISK.ok).tone}`}>{(RISK[r.risk]||RISK.ok).label}</span></td></tr>)}</tbody></table></div>;
 
