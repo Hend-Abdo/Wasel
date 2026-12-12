@@ -31,14 +31,18 @@ public sealed class AssistantService
     private readonly StockHealthQuery _health;
     private readonly StockoutRiskQuery _risk;
     private readonly ReplenishmentQuery _replenishment;
+    private readonly SlowMovingQuery _slowMoving;
+    private readonly ExcessStockQuery _excess;
     private readonly LanguageModelClient _model;
 
     public AssistantService(StockHealthQuery health, StockoutRiskQuery risk, ReplenishmentQuery replenishment,
-        LanguageModelClient model)
+        SlowMovingQuery slowMoving, ExcessStockQuery excess, LanguageModelClient model)
     {
         _health = health;
         _risk = risk;
         _replenishment = replenishment;
+        _slowMoving = slowMoving;
+        _excess = excess;
         _model = model;
     }
 
@@ -55,6 +59,12 @@ public sealed class AssistantService
             new[] { "as_of", "days" }),
         new AssistantTool("replenishment",
             "What to order, how much and what it costs, at a target number of days of cover.",
+            new[] { "as_of", "days", "target_cover_days" }),
+        new AssistantTool("slow_moving",
+            "Stock that is not selling: pairs with nothing sold in the window, or days of cover past the slow threshold, with the capital tied up in them.",
+            new[] { "as_of", "days", "slow_cover_days" }),
+        new AssistantTool("excess_stock",
+            "Stock beyond what the sales rate justifies: units and their cost above a target number of days of cover.",
             new[] { "as_of", "days", "target_cover_days" }),
     };
 
@@ -101,6 +111,8 @@ public sealed class AssistantService
                 "stock_health" => await Health(companyId, asOf, days, question, ct),
                 "stockout_risk" => await Risk(companyId, asOf, days, question, ct),
                 "replenishment" => await Replenishment(companyId, asOf, days, targetCoverDays, question, ct),
+                "slow_moving" => await SlowMoving(companyId, asOf, days, question, ct),
+                "excess_stock" => await Excess(companyId, asOf, days, targetCoverDays, question, ct),
                 _ => await Overview(companyId, asOf, days, question, ct)
             };
             return System.Text.Json.JsonSerializer.Serialize(new
@@ -123,7 +135,14 @@ public sealed class AssistantService
         var wantsRisk = Contains(text, "run out", "stockout", "stock out", "risk", "critical", "نفاد", "ناقص");
         var wantsOrder = Contains(text, "order", "replenish", "buy", "purchase", "أطلب", "طلب", "أشتري");
         var wantsValue = Contains(text, "value", "worth", "units", "on hand", "health", "مخزون", "قيمة");
+        var wantsSlow = Contains(text, "slow", "dead", "not moving", "stale", "old stock", "overstock", "excess",
+            "surplus", "بطيء", "بطيئة", "راكد", "راكدة", "زائد", "فائض");
+        var wantsExcess = Contains(text, "excess", "overstock", "surplus", "too much", "زائد", "فائض", "زيادة");
 
+        if (wantsExcess)
+            return await Excess(companyId, asOf, days, targetCoverDays, question, ct);
+        if (wantsSlow)
+            return await SlowMoving(companyId, asOf, days, question, ct);
         if (wantsOrder && !wantsRisk)
             return await Replenishment(companyId, asOf, days, targetCoverDays, question, ct);
         if (wantsRisk)
@@ -203,6 +222,47 @@ public sealed class AssistantService
             "ReplenishmentQuery over StockSnapshot and SalesRecord", _model.Description);
     }
 
+    private async Task<AssistantAnswer> SlowMoving(int companyId, DateTime asOf, int days, string question, CancellationToken ct)
+    {
+        var result = await _slowMoving.RunAsync(companyId, asOf, days, 180, 5, ct);
+        var top = result.Items.FirstOrDefault();
+        var facts = new List<string>
+        {
+            $"{Num(result.CountsByStatus.GetValueOrDefault("no_sales"))} pairs with no sale in the last {result.WindowDays} days",
+            $"{Num(result.CountsByStatus.GetValueOrDefault("slow"))} slow (cover over {result.SlowCoverDays} days), {Num(result.CountsByStatus.GetValueOrDefault("watch"))} on watch",
+            $"EGP {Num(result.ValueInSlowItems)} of stock in the no-sale and slow pairs",
+        };
+        var answer = top is null
+            ? $"Nothing is sitting still on {result.AsOfDate:yyyy-MM-dd}: every pair with stock sold in the last {result.WindowDays} days and is inside {result.SlowCoverDays} days of cover."
+            : $"{Num(result.CountsByStatus.GetValueOrDefault("no_sales"))} pairs sold nothing in the last {result.WindowDays} days and " +
+              $"{Num(result.CountsByStatus.GetValueOrDefault("slow"))} more sit past {result.SlowCoverDays} days of cover, holding EGP {Num(result.ValueInSlowItems)} of stock. " +
+              $"The largest holding is {top.ProductName} ({top.Sku}) at {top.WarehouseName}: {Num(top.OnHand)} units worth EGP {Num(top.StockValue)}" +
+              (top.DaysSinceLastSale is null ? ", never sold in the recorded period." : $", last sold {top.DaysSinceLastSale} days before the snapshot.");
+        return new AssistantAnswer(question, "slow_moving", answer, facts,
+            result.Items.Select(i => new { i.WarehouseName, i.Sku, i.ProductName, i.OnHand, i.UnitsSoldInWindow, i.DaysOfCover, i.DaysSinceLastSale, i.Status, i.StockValue }),
+            "SlowMovingQuery over StockSnapshot and SalesRecord", _model.Description);
+    }
+
+    private async Task<AssistantAnswer> Excess(int companyId, DateTime asOf, int days, int targetCoverDays, string question, CancellationToken ct)
+    {
+        var result = await _excess.RunAsync(companyId, asOf, days, targetCoverDays * 3, 5, ct);
+        var top = result.Items.FirstOrDefault();
+        var facts = new List<string>
+        {
+            $"{Num(result.PairsOverTarget)} pairs above {result.TargetCoverDays} days of cover",
+            $"{Num(result.TotalExcessUnits)} excess units",
+            $"EGP {Num(result.TotalExcessValue)} tied up in them",
+        };
+        var answer = top is null
+            ? $"No pair holds more than {result.TargetCoverDays} days of cover on {result.AsOfDate:yyyy-MM-dd}."
+            : $"{Num(result.PairsOverTarget)} pairs hold more than {result.TargetCoverDays} days of cover: {Num(result.TotalExcessUnits)} units " +
+              $"beyond what the sales rate needs, worth EGP {Num(result.TotalExcessValue)}. The largest is {top.ProductName} ({top.Sku}) at {top.WarehouseName}: " +
+              $"{Num(top.OnHand)} units on hand, {Num(top.DaysOfCover, 1)} days of cover, {Num(top.ExcessUnits)} units and EGP {Num(top.ExcessValue)} above target.";
+        return new AssistantAnswer(question, "excess_stock", answer, facts,
+            result.Items.Select(i => new { i.WarehouseName, i.Sku, i.ProductName, i.OnHand, i.DaysOfCover, i.ExcessUnits, i.ExcessValue, i.Status }),
+            "ExcessStockQuery over StockSnapshot and SalesRecord", _model.Description);
+    }
+
     private async Task<AssistantAnswer> Overview(int companyId, DateTime asOf, int days, string question, CancellationToken ct)
     {
         var health = await _health.RunAsync(companyId, asOf, days, ct);
@@ -214,11 +274,11 @@ public sealed class AssistantService
             $"{risk.CountsByRisk.GetValueOrDefault("out")} out of stock, {risk.CountsByRisk.GetValueOrDefault("critical")} critical",
             $"{Num(replenishment.ItemsToOrder)} order lines worth EGP {Num(replenishment.TotalOrderValue)}",
         };
-        var answer = $"I can answer from three tools: stock health, stockout risk and replenishment. " +
+        var answer = $"I can answer from five tools: stock health, stockout risk, replenishment, slow-moving and excess stock. " +
                      $"For {asOf:yyyy-MM-dd}: {Num(health.Warehouses.Sum(w => w.UnitsOnHand))} units worth EGP {Num(health.Warehouses.Sum(w => w.StockValue))}, " +
                      $"{risk.CountsByRisk.GetValueOrDefault("out")} pairs out of stock and {risk.CountsByRisk.GetValueOrDefault("critical")} critical, " +
                      $"and {Num(replenishment.ItemsToOrder)} order lines worth EGP {Num(replenishment.TotalOrderValue)}. " +
-                     $"Ask about stockouts, what to order, or the stock value.";
+                     $"Ask about stockouts, what to order, slow-moving or excess stock, or the stock value.";
         return new AssistantAnswer(question, "overview", answer, facts, null,
             "StockHealthQuery, StockoutRiskQuery and ReplenishmentQuery", _model.Description);
     }
