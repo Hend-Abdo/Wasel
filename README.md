@@ -77,7 +77,8 @@ docker compose up -d
 cd backend/Wasel.Api
 dotnet ef database update
 
-# 3. the demo data: warehouses first, then stock, then sales
+# 3. the demo data: write the three CSV files once, then load them (warehouses first, then stock, then sales)
+python3 ../../data/generate_demo_data.py
 dotnet run -- import --company "Wasel Demo Distribution" \
   --warehouses ../../data/warehouses_to_create.csv \
   --stock ../../data/stock_2026-09-30.csv \
