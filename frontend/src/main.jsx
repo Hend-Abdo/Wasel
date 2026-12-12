@@ -179,7 +179,7 @@ function Sidebar({ page, setPage, mobileOpen, setMobileOpen, alerts, session, on
     { id: 'overview', label: 'Overview', icon: LayoutDashboard },
     { id: 'inventory', label: 'Inventory', icon: Boxes },
     { id: 'warehouses', label: 'Warehouses', icon: Warehouse },
-    { id: 'team', label: 'Team', icon: UserRound },
+    ...(session?.user?.role === 'Owner' ? [{ id: 'team', label: 'Team', icon: UserRound }] : []),
     { id: 'orders', label: 'Replenishment', icon: ClipboardList },
     { id: 'slow', label: 'Slow moving', icon: Clock3 },
     { id: 'excess', label: 'Excess stock', icon: Package },
@@ -680,7 +680,33 @@ function TeamPage({ token, onUnauthorized, session }) {
   const [state, setState] = useState({ loading: true, error: null, users: [] });
   const [issued, setIssued] = useState(null);
   const [busyId, setBusyId] = useState(null);
+  const [form, setForm] = useState({ open: false, displayName: '', email: '', role: 'SalesSupervisor', password: '', error: null, busy: false });
   const isOwner = session?.user?.role === 'Owner';
+
+  const createMember = async () => {
+    setForm(f => ({ ...f, busy: true, error: null }));
+    try {
+      await api('/api/auth/users', { token, method: 'POST', body: { email: form.email.trim(), displayName: form.displayName.trim(), password: form.password, role: form.role } });
+      setForm({ open: false, displayName: '', email: '', role: 'SalesSupervisor', password: '', error: null, busy: false });
+      await load();
+    } catch (error) {
+      if (error.status === 401) onUnauthorized();
+      setForm(f => ({ ...f, busy: false, error: error.message }));
+    }
+  };
+
+  const setActive = async (u, active) => {
+    setBusyId(u.userId);
+    try {
+      await api(`/api/auth/users/${u.userId}/${active ? 'activate' : 'deactivate'}`, { token, method: 'POST' });
+      await load();
+    } catch (error) {
+      if (error.status === 401) onUnauthorized();
+      setIssued({ error: error.message });
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   const load = useCallback(async () => {
     setState(s => ({ ...s, loading: true, error: null }));
@@ -720,6 +746,23 @@ function TeamPage({ token, onUnauthorized, session }) {
       </div>
     </section>}
     {issued && issued.error && <p className="ask-error" style={{ margin: '0 0 12px' }}><AlertCircle size={15} /> {issued.error}</p>}
+    <section className="panel" style={{ marginBottom: '14px' }}>
+      <div className="panel-head"><div><h3>Add a person</h3><p>Give them a starting password and tell them to change it once they sign in.</p></div>
+        {!form.open && <button className="primary-btn" onClick={() => setForm(f => ({ ...f, open: true, error: null }))}><UserRound size={14} /> New member</button>}</div>
+      {form.open && <form className="auth-form" onSubmit={e => { e.preventDefault(); createMember(); }}>
+        <label>Name<input value={form.displayName} onChange={e => setForm(f => ({ ...f, displayName: e.target.value }))} placeholder="Full name" /></label>
+        <label>Email<input value={form.email} onChange={e => setForm(f => ({ ...f, email: e.target.value }))} placeholder="name@company.com" /></label>
+        <label>Role<select value={form.role} onChange={e => setForm(f => ({ ...f, role: e.target.value }))}>
+          {['Owner', 'OperationsManager', 'WarehouseManager', 'SalesSupervisor'].map(r => <option key={r} value={r}>{r}</option>)}
+        </select></label>
+        <label>Starting password<input type="password" value={form.password} onChange={e => setForm(f => ({ ...f, password: e.target.value }))} placeholder="At least 10 characters" /></label>
+        <div style={{ display: 'flex', gap: '8px' }}>
+          <button className="primary-btn" type="submit" disabled={form.busy}>{form.busy ? 'Adding…' : 'Add member'}</button>
+          <button className="secondary-btn" type="button" onClick={() => setForm({ open: false, displayName: '', email: '', role: 'SalesSupervisor', password: '', error: null, busy: false })}>Cancel</button>
+        </div>
+      </form>}
+      {form.error && <p className="ask-error" style={{ margin: '10px 0 0' }}><AlertCircle size={15} /> {form.error}</p>}
+    </section>
     <section className="panel full-panel">
       <div className="panel-head"><div><h3>People</h3><p>{state.users.length} members</p></div><button className="secondary-btn" onClick={load}><RefreshCw size={15} /> Refresh</button></div>
       {state.error && <p className="ask-error" style={{ margin: '0 18px 12px' }}><AlertCircle size={15} /> {state.error}</p>}
@@ -730,7 +773,10 @@ function TeamPage({ token, onUnauthorized, session }) {
           <td>{u.role}</td>
           <td><span className={`status ${u.isActive ? 'good' : 'danger'}`}>{u.isActive ? 'Active' : 'Inactive'}</span></td>
           <td>{u.lastLoginAt ? day(u.lastLoginAt) : 'Never'}</td>
-          <td>{isOwner && u.isActive && <button className="text-btn" disabled={busyId === u.userId} onClick={() => issue(u)}>{busyId === u.userId ? 'Issuing…' : 'Reset password'} <ArrowUpRight size={14} /></button>}</td>
+          <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>{isOwner && u.isActive && <button className="text-btn" disabled={busyId === u.userId} onClick={() => issue(u)}>{busyId === u.userId ? 'Issuing…' : 'Reset password'} <ArrowUpRight size={14} /></button>}
+            {isOwner && u.userId !== session?.user?.userId && (u.isActive
+              ? <button className="text-btn" disabled={busyId === u.userId} onClick={() => setActive(u, false)}>Deactivate</button>
+              : <button className="text-btn" disabled={busyId === u.userId} onClick={() => setActive(u, true)}>Reactivate</button>)}</td>
         </tr>)}
       </tbody></table></div>}
     </section>
