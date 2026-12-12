@@ -17,3 +17,6 @@
 @media(max-width:360px){th,td{padding-inline:3px}.status{padding-inline:5px}}
 
 .warning-bg{background:#f59e0b}
+
+/* The calculation rule each report states, so a reader can check the numbers. */
+.rule-note{margin:2px 2px 26px;color:var(--muted,#6b7280);font-size:12px;line-height:1.6;max-width:110ch}
