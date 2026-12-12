@@ -4,7 +4,7 @@ import {
   LayoutDashboard, Boxes, ClipboardList, Users, Wallet, BrainCircuit,
   Search, Bell, ChevronDown, ArrowUpRight, ArrowDownRight, AlertTriangle,
   TrendingUp, Package, Clock3, CircleHelp, Menu, X, Download, Filter,
-  Sparkles, CheckCircle2, Warehouse, Truck, BarChart3
+  Sparkles, CheckCircle2, Warehouse, Truck, BarChart3, Upload, FileCheck2, AlertCircle
 } from 'lucide-react';
 import './styles.css';
 
@@ -19,6 +19,7 @@ const nav = [
   {id:'inventory',label:'Inventory',icon:Boxes},
   {id:'orders',label:'Replenishment',icon:ClipboardList},
   {id:'customers',label:'Customers',icon:Users},
+  {id:'import',label:'Import',icon:Upload},
   {id:'receivables',label:'Receivables',icon:Wallet},
 ];
 const pageTitles = {...Object.fromEntries(nav.map(n=>[n.id,n.label])), insights:'Wasel AI Assistant'};
@@ -174,6 +175,58 @@ function App(){
 
   const Placeholder = ({kind})=><section className="panel empty-panel"><div className="empty-icon">{kind==='customers'?<Users/>:<Wallet/>}</div><h3>{kind==='customers'?'Customer management':'Track receivables'}</h3><p>This module is on the roadmap and will be built after the core inventory workflow is in place.</p><span className="status info">On the roadmap</span></section>;
 
+  const ImportPage = ()=>{
+    const [file,setFile] = useState(null);
+    const [kind,setKind] = useState('stock');
+    const [busy,setBusy] = useState(false);
+    const [preview,setPreview] = useState(null);
+    const [result,setResult] = useState(null);
+    const [failure,setFailure] = useState(null);
+
+    const send = async (path) => {
+      if (!file) return;
+      setBusy(true); setFailure(null); setResult(null);
+      if (path.endsWith('/preview')) setPreview(null);
+      try {
+        const body = new FormData();
+        body.append('file', file);
+        const response = await fetch(`${API}/api/imports${path}?type=${kind}`, { method: 'POST', body });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+        if (path.endsWith('/preview')) setPreview(data);
+        else { setResult(data); setPreview(null); reload(); }
+      } catch (error) {
+        setFailure(error.message || String(error));
+      } finally {
+        setBusy(false);
+      }
+    };
+
+    const Report = ({report}) => <div style={{marginTop:'16px'}}>
+      <div className="filter-row" style={{flexWrap:'wrap'}}>
+        <span className="results-count">{report.totalRows} rows · {report.validRows} valid · {report.warningRows} warnings · {report.errorRows} errors</span>
+        <span className={`status ${report.errorRows > 0 ? 'danger' : 'good'}`}>{report.batchStatus}</span>
+      </div>
+      {(report.issuesByCode || []).length > 0 && <div className="table-wrap"><table><thead><tr><th>Code</th><th>Severity</th><th>Rows</th></tr></thead><tbody>{report.issuesByCode.map(i=><tr key={i.code}><td><b>{i.code}</b></td><td>{i.severity}</td><td>{i.count}</td></tr>)}</tbody></table></div>}
+      {(report.sampleErrors || []).length > 0 && <div style={{marginTop:'12px'}}><b style={{fontSize:'13px'}}>First problems</b>{report.sampleErrors.map((e,i)=><p key={i} style={{color:'#b91c1c',fontSize:'13px',margin:'4px 0'}}>{e}</p>)}</div>}
+    </div>;
+
+    return <section className="panel full-panel"><div className="panel-head"><div><h3>Import a stock or sales export</h3><p>Validate first, then import. The same validation the command line uses.</p></div></div>
+      <div style={{padding:'0 18px 18px'}}>
+        <div className="filter-row" style={{flexWrap:'wrap',gap:'10px'}}>
+          <div className="filter-chip"><Filter size={15}/><select value={kind} onChange={e=>{setKind(e.target.value);setPreview(null);setResult(null)}} style={{border:'none',background:'transparent',font:'inherit'}}><option value="stock">Stock snapshot</option><option value="sales">Sales lines</option></select></div>
+          <input type="file" accept=".csv,text/csv" onChange={e=>{setFile(e.target.files[0]||null);setPreview(null);setResult(null)}} style={{fontSize:'13px'}}/>
+          <button className="primary-btn" disabled={!file||busy} onClick={()=>send('/preview')}>{busy?'Working…':'Validate file'}</button>
+          {preview && <button className="secondary-btn" disabled={busy||preview.report.errorRows>0} onClick={()=>send('')}>Import now</button>}
+        </div>
+        {!file && <p style={{color:'#64748b',fontSize:'13px',marginTop:'12px'}}>Choose a CSV. Stock files are matched to existing SKUs and warehouses; sales files never create products.</p>}
+        {failure && <div style={{marginTop:'14px',color:'#b91c1c'}}><AlertCircle size={16}/> {failure}</div>}
+        {preview && <div style={{marginTop:'14px'}}><div className="eyebrow"><FileCheck2 size={15}/> Validation only, nothing written</div><Report report={preview.report}/></div>}
+        {result && <div style={{marginTop:'14px'}}><div className="eyebrow"><CheckCircle2 size={15}/> {result.written ? 'Imported' : 'Not imported'}</div><Report report={result.report}/></div>}
+      </div>
+    </section>;
+  };
+
   const Insights = ()=> <StatusBlock loading={loading} error={error} onRetry={reload}>
     <section className="panel full-panel"><div className="panel-head"><div><h3>Wasel AI Assistant</h3><p>Risks and recommendations calculated from the database</p></div><span className="sample-tag">Rules, not AI</span></div>
     <div className="ai-intro"><div className="ai-symbol large"><BrainCircuit size={28}/></div><div><h2>Clearer decisions from your own figures</h2><p>Each signal below comes from a SQL query over the imported stock snapshot and sales file, with the rule stated so you can check it.</p></div></div>
@@ -182,6 +235,6 @@ function App(){
     <div className="ai-disclaimer">No AI model is connected. These are deterministic calculations over {num(risk?.pairsWithStock)} stocked pairs and {num(health?.warehouses?.length)} warehouses.</div></section>
   </StatusBlock>;
 
-  return <div className="app-shell"><Sidebar page={page} setPage={setPage} mobileOpen={mobileOpen} setMobileOpen={setMobileOpen} alerts={needReview}/>{mobileOpen&&<div className="scrim" onClick={()=>setMobileOpen(false)}/>}<main className="main-content"><Header title={title} query={query} setQuery={setQuery} showAlerts={showAlerts} setShowAlerts={setShowAlerts} setMobileOpen={setMobileOpen} alertCount={alerts.length} alerts={alerts}/><div className="content">{page==='overview'?<Overview/>:page==='inventory'?<Inventory/>:page==='orders'?<Orders/>:page==='insights'?<Insights/>:<Placeholder kind={page}/>}<footer>© 2026 Wasel · Distribution Intelligence Platform <span>Reads the PostgreSQL database</span></footer></div></main></div>
+  return <div className="app-shell"><Sidebar page={page} setPage={setPage} mobileOpen={mobileOpen} setMobileOpen={setMobileOpen} alerts={needReview}/>{mobileOpen&&<div className="scrim" onClick={()=>setMobileOpen(false)}/>}<main className="main-content"><Header title={title} query={query} setQuery={setQuery} showAlerts={showAlerts} setShowAlerts={setShowAlerts} setMobileOpen={setMobileOpen} alertCount={alerts.length} alerts={alerts}/><div className="content">{page==='overview'?<Overview/>:page==='inventory'?<Inventory/>:page==='orders'?<Orders/>:page==='import'?<ImportPage/>:page==='insights'?<Insights/>:<Placeholder kind={page}/>}<footer>© 2026 Wasel · Distribution Intelligence Platform <span>Reads the PostgreSQL database</span></footer></div></main></div>
 }
 createRoot(document.getElementById('root')).render(<App/>);
