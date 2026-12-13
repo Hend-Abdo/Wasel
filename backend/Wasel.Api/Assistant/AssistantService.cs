@@ -2,6 +2,9 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Wasel.Api.Queries;
+using Wasel.Api.Data;
+using Wasel.Api.Endpoints;
+using Microsoft.EntityFrameworkCore;
 
 namespace Wasel.Api.Assistant;
 
@@ -40,9 +43,12 @@ public sealed class AssistantService
     private readonly SlowMovingQuery _slowMoving;
     private readonly ExcessStockQuery _excess;
     private readonly LanguageModelClient _model;
+    private readonly WaselDbContext _db;
+    private readonly LanguageModelOptions _options;
 
     public AssistantService(StockHealthQuery health, StockoutRiskQuery risk, ReplenishmentQuery replenishment,
-        SlowMovingQuery slowMoving, ExcessStockQuery excess, LanguageModelClient model)
+        SlowMovingQuery slowMoving, ExcessStockQuery excess, LanguageModelClient model,
+        WaselDbContext db, LanguageModelOptions options)
     {
         _health = health;
         _risk = risk;
@@ -50,6 +56,8 @@ public sealed class AssistantService
         _slowMoving = slowMoving;
         _excess = excess;
         _model = model;
+        _db = db;
+        _options = options;
     }
 
     /// <summary>Which model, if any, is answering. "none - deterministic router" means no key is configured.</summary>
@@ -96,6 +104,13 @@ public sealed class AssistantService
                 new AssistantParameter("as_of", "string", "Snapshot date, yyyy-mm-dd. Omit for the latest snapshot."),
                 new AssistantParameter("days", "integer", "Length of the sales window in days, 7 to 365."),
                 new AssistantParameter("target_cover_days", "integer", "Days of cover above which stock counts as excess, 7 to 180. Default 90.")
+            }),
+        new AssistantTool("search_documents",
+            "Search the supplier documents this company uploaded (price lists, contracts, delivery notes) and return the passages that answer the question, each with its file name and page. Use this only for what a document says; never for stock figures.",
+            new[]
+            {
+                new AssistantParameter("query", "string", "What to look for in the documents, in the asker's own words."),
+                new AssistantParameter("limit", "integer", "How many passages to return, 1 to 8. Default 4.")
             })
     };
 
@@ -176,6 +191,8 @@ public sealed class AssistantService
         var callDays = days;
         var callTarget = targetCoverDays;
         var callSlow = 180;
+        string? callQuery = null;
+        var callLimit = 4;
         try
         {
             if (!string.IsNullOrWhiteSpace(arguments) && JsonNode.Parse(arguments) is JsonObject args)
@@ -185,6 +202,10 @@ public sealed class AssistantService
                     callAsOf = parsed.Date;
                 if (args["days"] is JsonNode d && int.TryParse(d.ToString(), out var dv))
                     callDays = Math.Clamp(dv, 7, 365);
+                if (args["query"]?.GetValue<string>() is { Length: > 0 } queryText)
+                    callQuery = queryText;
+                if (args["limit"] is JsonNode lim && int.TryParse(lim.ToString(), out var limv))
+                    callLimit = Math.Clamp(limv, 1, 8);
                 if (args["target_cover_days"] is JsonNode t && int.TryParse(t.ToString(), out var tv))
                     callTarget = Math.Clamp(tv, 7, 180);
                 if (args["slow_cover_days"] is JsonNode s && int.TryParse(s.ToString(), out var sv))
@@ -203,6 +224,7 @@ public sealed class AssistantService
             "replenishment" => await Replenishment(companyId, callAsOf, callDays, callTarget, question, ct),
             "slow_moving" => await SlowMoving(companyId, callAsOf, callDays, callSlow, question, ct),
             "excess_stock" => await Excess(companyId, callAsOf, callDays, callTarget, question, ct),
+            "search_documents" => await SearchDocuments(companyId, callQuery ?? question, callLimit, question, ct),
             _ => null
         };
 
@@ -238,6 +260,7 @@ public sealed class AssistantService
             "replenishment" => await Replenishment(companyId, asOf, days, targetCoverDays, question, ct),
             "stockout_risk" => await Risk(companyId, asOf, days, question, ct),
             "stock_health" => await Health(companyId, asOf, days, question, ct),
+            "search_documents" => await SearchDocuments(companyId, question, 4, question, ct),
             _ => await Overview(companyId, asOf, days, question, ct)
         };
         return answer with { ModelUsed = false, Provider = "rules", ToolsUsed = new[] { answer.Tool } };
@@ -332,6 +355,34 @@ public sealed class AssistantService
             "SlowMovingQuery over StockSnapshot and SalesRecord", _model.Description, false, "rules", Array.Empty<string>());
     }
 
+    /// <summary>
+    /// Document search. Deliberately returns only retrieved passages, each with its file and page, and
+    /// no stock figure: a document can never become the source of an inventory number.
+    /// </summary>
+    private async Task<AssistantAnswer> SearchDocuments(int companyId, string query, int limit, string question, CancellationToken ct)
+    {
+        var hits = await DocumentEndpoints.SearchAsync(_db, _options, companyId, query ?? question ?? string.Empty, limit, ct);
+        if (hits.Count == 0)
+        {
+            var anyDocuments = await _db.SupplierDocuments.AsNoTracking().AnyAsync(d => d.CompanyId == companyId, ct);
+            var message = anyDocuments
+                ? "No passage in the uploaded documents answers that. Nothing is quoted here rather than guessing."
+                : "No documents have been uploaded for this company yet, so there is nothing to quote. Upload a price list or a contract first.";
+            return new AssistantAnswer(question, "search_documents", new[] { "search_documents" }, message,
+                new[] { anyDocuments ? "no matching passage" : "no documents uploaded" },
+                new { hits = Array.Empty<object>() },
+                "document text (retrieved)", ModelDescription, false, "rules", Array.Empty<string>());
+        }
+
+        var semantic = hits[0].Semantic;
+        var facts = hits.Select(h => $"{h.FileName}, page {h.PageNumber}: {Trim(h.Content)}").ToList();
+        var lines = string.Join("\n", hits.Select(h => $"- {h.FileName}, page {h.PageNumber}: {Trim(h.Content)}"));
+        var answerText = $"From the uploaded documents ({hits.Count} passage(s), {(semantic ? "searched by meaning" : "searched by keyword")}):\n{lines}";
+        return new AssistantAnswer(question, "search_documents", new[] { "search_documents" }, answerText, facts,
+            new { semantic, hits = hits.Select(h => new { h.FileName, h.PageNumber, h.Content, h.Score }) },
+            "document text (retrieved)", ModelDescription, false, "rules", Array.Empty<string>());
+    }
+
     private async Task<AssistantAnswer> Excess(int companyId, DateTime asOf, int days, int targetCoverDays, string question, CancellationToken ct)
     {
         var result = await _excess.RunAsync(companyId, asOf, days, targetCoverDays, 8, ct);
@@ -363,7 +414,7 @@ public sealed class AssistantService
             $"{risk.CountsByRisk.GetValueOrDefault("out")} out of stock, {risk.CountsByRisk.GetValueOrDefault("critical")} critical",
             $"{Num(replenishment.ItemsToOrder)} order lines worth EGP {Num(replenishment.TotalOrderValue)}",
         };
-        var answer = $"I can answer from five tools: stock health, stockout risk, replenishment, slow-moving and excess stock. " +
+        var answer = $"I can answer from six tools: stock health, stockout risk, replenishment, slow-moving and excess stock. " +
                      $"For {asOf:yyyy-MM-dd}: {Num(health.Warehouses.Sum(w => w.UnitsOnHand))} units worth EGP {Num(health.Warehouses.Sum(w => w.StockValue))}, " +
                      $"{risk.CountsByRisk.GetValueOrDefault("out")} pairs out of stock and {risk.CountsByRisk.GetValueOrDefault("critical")} critical, " +
                      $"and {Num(replenishment.ItemsToOrder)} order lines worth EGP {Num(replenishment.TotalOrderValue)}. " +
@@ -388,6 +439,9 @@ public static class AssistantRouter
         var wantsExcess = Contains(text, "excess", "overstock", "surplus", "too much", "زائد", "فائض", "زيادة");
         var wantsSlow = Contains(text, "slow", "dead", "not moving", "stale", "old stock", "بطيء", "بطيئة", "راكد", "راكدة");
 
+        var wantsDocument = Contains(text, "document", "contract", "price list", "pricelist", "agreement", "supplier letter",
+            "عقد", "العقد", "قائمة أسعار", "قائمة الاسعار", "مستند", "مستندات", "ورقة", "اتفاقية");
+        if (wantsDocument) return "search_documents";
         if (wantsExcess) return "excess_stock";
         if (wantsSlow) return "slow_moving";
         if (wantsOrder && !wantsRisk) return "replenishment";
