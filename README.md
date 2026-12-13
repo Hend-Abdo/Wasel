@@ -246,16 +246,20 @@ or use a PostgreSQL 16 you already run, with a database and user both named `was
 
 **3. Schema, demo data, then the API**
 
+The generator writes into `data/` wherever you run it from. The import reads its CSV paths relative
+to `backend/Wasel.Api`, so the sequence changes directory once, on purpose.
+
 ```bash
 set -a; source .env; set +a                 # the API reads process environment variables, not the file
+python3 data/generate_demo_data.py          # from the repository root
 dotnet tool install --global dotnet-ef      # once, if you do not have it
-dotnet ef database update --project backend/Wasel.Api
-python3 data/generate_demo_data.py          # writes the CSVs into data/
-dotnet run --project backend/Wasel.Api -- import --company "Wasel Demo Distribution" \
-  --warehouses data/warehouses_to_create.csv \
-  --stock data/stock_2026-09-30.csv \
-  --sales data/sales_2026-07-01_to_2026-09-30.csv
-dotnet run --project backend/Wasel.Api      # API on http://localhost:5000
+cd backend/Wasel.Api
+dotnet ef database update
+dotnet run -- import --company "Wasel Demo Distribution" \
+  --warehouses ../../data/warehouses_to_create.csv \
+  --stock ../../data/stock_2026-09-30.csv \
+  --sales ../../data/sales_2026-07-01_to_2026-09-30.csv
+dotnet run                                  # API on http://localhost:5000
 ```
 
 Order matters: the import creates the company, and the demo owner joins the first company it finds,
