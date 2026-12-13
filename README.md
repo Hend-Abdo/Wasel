@@ -179,9 +179,24 @@ Start with a focused workflow: inventory risk and demand visibility for distribu
   with filters and a per-warehouse panel, import history with batch detail, an assistant thread that
   keeps context, and a CSV button on every report. The approved visual design is unchanged.
 
-### Environment variables
+### Environment variables and the model key
 
-See `.env.example`. The API reads:
+`.env.example` at the repository root is the template. Copy it, fill it in, and keep the result local:
+
+```bash
+cp .env.example .env      # .env is gitignored; never commit it
+```
+
+The API reads **ordinary process environment variables**. It does not parse `.env` itself, and `docker compose` only reads `.env` for its own substitution. So when you run the API directly, load the file into the shell first:
+
+```bash
+set -a; source .env; set +a
+cd backend/Wasel.Api && dotnet run
+```
+
+`WASEL_LLM_API_KEY` is the one that needs a real secret. Without it the assistant still answers, using its deterministic router instead of the model. A key belongs only in your local `.env`: not in `.env.example`, not in any commit, not in a `VITE_` variable (those are compiled into the browser bundle).
+
+The API reads:
 
 | Variable | Purpose |
 | --- | --- |
@@ -193,6 +208,8 @@ See `.env.example`. The API reads:
 | `WASEL_LLM_BASE_URL` | e.g. `https://generativelanguage.googleapis.com/v1beta` |
 | `WASEL_LLM_API_KEY` | the provider key. Backend only, never a `VITE_` variable. |
 | `WASEL_LLM_THINKING` | `low`, `high`, or empty for the model default |
+| `WASEL_LOCKOUT_ATTEMPTS` / `WASEL_LOCKOUT_WINDOW_MINUTES` / `WASEL_LOCKOUT_MINUTES` | Failed sign-in attempts allowed from one address, the window they are counted over, and how long that address is stopped. Defaults 10 / 15 / 15. |
+| `WASEL_ACCOUNT_LOCKOUT_MINUTES` | How long one account stays locked after five failed passwords. Default 15. |
 
 The frontend reads only `VITE_API_URL`.
 
