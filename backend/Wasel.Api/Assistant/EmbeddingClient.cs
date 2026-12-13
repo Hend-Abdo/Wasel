@@ -10,12 +10,31 @@ namespace Wasel.Api.Assistant;
 /// </summary>
 public sealed class EmbeddingClient
 {
-    public const string Model = "text-embedding-004";
+    /// <summary>Default embedding model. gemini-embedding-001 returns 3072 dimensions.</summary>
+    public const string DefaultModel = "gemini-embedding-001";
+
+    /// <summary>
+    /// Vector size the stored schema expects for the default model. A different model with a
+    /// different size is still stored, and retrieval compares only vectors of equal length.
+    /// </summary>
+    public const int Dimensions = 3072;
+
+    /// <summary>Override with WASEL_EMBEDDING_MODEL when a different embedding model is wanted.</summary>
+    public static string ModelFor(LanguageModelOptions options)
+        => string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("WASEL_EMBEDDING_MODEL"))
+            ? DefaultModel
+            : Environment.GetEnvironmentVariable("WASEL_EMBEDDING_MODEL")!.Trim();
 
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(45) };
     private readonly LanguageModelOptions _options;
 
-    public EmbeddingClient(LanguageModelOptions options) => _options = options;
+    public EmbeddingClient(LanguageModelOptions options)
+    {
+        _options = options;
+        Model = ModelFor(options);
+    }
+
+    public string Model { get; }
 
     public bool IsConfigured =>
         !string.IsNullOrWhiteSpace(_options.ApiKey) &&
