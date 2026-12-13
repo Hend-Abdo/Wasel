@@ -24,6 +24,8 @@ public class WaselDbContext : DbContext
     public DbSet<Warehouse> Warehouses => Set<Warehouse>();
     public DbSet<Product> Products => Set<Product>();
     public DbSet<ImportBatch> ImportBatches => Set<ImportBatch>();
+    public DbSet<SupplierDocument> SupplierDocuments => Set<SupplierDocument>();
+    public DbSet<DocumentChunk> DocumentChunks => Set<DocumentChunk>();
     public DbSet<ImportRow> ImportRows => Set<ImportRow>();
     public DbSet<ImportRowIssue> ImportRowIssues => Set<ImportRowIssue>();
     public DbSet<StockSnapshot> StockSnapshots => Set<StockSnapshot>();
@@ -136,6 +138,32 @@ public class WaselDbContext : DbContext
             e.HasOne(x => x.Company).WithMany().HasForeignKey(x => x.CompanyId).OnDelete(DeleteBehavior.Restrict);
             e.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
             e.HasIndex(x => x.UserId);
+            e.HasQueryFilter(x => TenantCompanyId == 0 || x.CompanyId == TenantCompanyId);
+        });
+
+        // ---------- documents the assistant may read ----------
+        // Kept apart from every inventory table on purpose: a chunk of a supplier PDF can never feed a
+        // stock figure, because no stock endpoint reads these tables.
+
+        b.Entity<SupplierDocument>(e =>
+        {
+            e.ToTable("SupplierDocument", schema);
+            e.HasKey(x => x.SupplierDocumentId);
+            e.Property(x => x.FileName).HasMaxLength(260).IsRequired();
+            e.Property(x => x.ContentType).HasMaxLength(120).IsRequired();
+            e.HasIndex(x => new { x.CompanyId, x.UploadedAt });
+            e.HasOne(x => x.Company).WithMany().HasForeignKey(x => x.CompanyId).OnDelete(DeleteBehavior.Cascade);
+            e.HasQueryFilter(x => TenantCompanyId == 0 || x.CompanyId == TenantCompanyId);
+        });
+
+        b.Entity<DocumentChunk>(e =>
+        {
+            e.ToTable("DocumentChunk", schema);
+            e.HasKey(x => x.DocumentChunkId);
+            e.Property(x => x.Content).IsRequired();
+            e.Property(x => x.Embedding).HasColumnType("double precision[]");
+            e.HasIndex(x => new { x.CompanyId, x.SupplierDocumentId });
+            e.HasOne(x => x.Document).WithMany().HasForeignKey(x => x.SupplierDocumentId).OnDelete(DeleteBehavior.Cascade);
             e.HasQueryFilter(x => TenantCompanyId == 0 || x.CompanyId == TenantCompanyId);
         });
 
