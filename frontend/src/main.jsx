@@ -180,6 +180,7 @@ function Sidebar({ page, setPage, mobileOpen, setMobileOpen, alerts, session, on
     { id: 'inventory', label: 'Inventory', icon: Boxes },
     { id: 'warehouses', label: 'Warehouses', icon: Warehouse },
     ...(session?.user?.role === 'Owner' ? [{ id: 'team', label: 'Team', icon: UserRound }] : []),
+    ...(session?.user?.role === 'Owner' ? [{ id: 'audit', label: 'Audit log', icon: ClipboardList }] : []),
     { id: 'orders', label: 'Replenishment', icon: ClipboardList },
     { id: 'slow', label: 'Slow moving', icon: Clock3 },
     { id: 'excess', label: 'Excess stock', icon: Package },
@@ -710,6 +711,20 @@ function TeamPage({ token, onUnauthorized, session }) {
     }
   };
 
+  const removeMember = async (u) => {
+    if (!window.confirm(`Remove ${u.displayName} from this company? They keep their account and history but can no longer sign in here.`)) return;
+    setBusyId(u.userId);
+    try {
+      await api(`/api/auth/users/${u.userId}`, { token, method: 'DELETE' });
+      await load();
+    } catch (error) {
+      if (error.status === 401) onUnauthorized();
+      setIssued({ error: error.message });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const setActive = async (u, active) => {
     setBusyId(u.userId);
     try {
@@ -796,9 +811,56 @@ function TeamPage({ token, onUnauthorized, session }) {
           <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>{isOwner && u.isActive && <button className="text-btn" disabled={busyId === u.userId} onClick={() => issue(u)}>{busyId === u.userId ? 'Issuing…' : 'Reset password'} <ArrowUpRight size={14} /></button>}
             {isOwner && u.userId !== session?.user?.userId && !/^system@/i.test(u.email || '') && (u.isActive
               ? <button className="text-btn" disabled={busyId === u.userId} onClick={() => setActive(u, false)}>Deactivate</button>
-              : <button className="text-btn" disabled={busyId === u.userId} onClick={() => setActive(u, true)}>Reactivate</button>)}</td>
+              : <button className="text-btn" disabled={busyId === u.userId} onClick={() => setActive(u, true)}>Reactivate</button>)}
+            {isOwner && u.userId !== session?.user?.userId && !/^system@/i.test(u.email || '') &&
+              <button className="text-btn" style={{ color: '#b4553f' }} disabled={busyId === u.userId} onClick={() => removeMember(u)}>Remove</button>}</td>
         </tr>)}
       </tbody></table></div>}
+    </section>
+  </>;
+}
+
+// ---------------------------------------------------------------- audit log
+function AuditPage({ token, onUnauthorized }) {
+  const [state, setState] = useState({ loading: true, error: null, entries: [], actions: [], count: 0 });
+  const [filter, setFilter] = useState('');
+
+  const load = useCallback(async () => {
+    setState(s => ({ ...s, loading: true, error: null }));
+    try {
+      const data = await api(`/api/audit${filter ? `?eventType=${encodeURIComponent(filter)}` : ''}`, { token });
+      setState({ loading: false, error: null, entries: data.entries || [], actions: data.actions || [], count: data.count || 0 });
+    } catch (error) {
+      if (error.status === 401) onUnauthorized();
+      setState({ loading: false, error: error.message, entries: [], actions: [], count: 0 });
+    }
+  }, [token, filter, onUnauthorized]);
+
+  useEffect(() => { load(); }, [load]);
+
+  return <>
+    <div className="welcome-row"><div><div className="eyebrow"><span className="live-dot" /> Who changed what</div><h2>Audit log</h2><p>Every write the app records, newest first. Read-only.</p></div></div>
+    <section className="panel full-panel">
+      <div className="panel-head"><div><h3>Recent entries</h3><p>{state.count} shown</p></div>
+        <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+          <select value={filter} onChange={e => setFilter(e.target.value)} style={{ fontSize: '12px', padding: '6px 8px' }}>
+            <option value="">All actions</option>
+            {state.actions.map(a => <option key={a} value={a}>{a}</option>)}
+          </select>
+          <button className="secondary-btn" onClick={load}><RefreshCw size={15} /> Refresh</button>
+        </div></div>
+      {state.error && <p className="ask-error" style={{ margin: '0 0 12px' }}><AlertCircle size={15} /> {state.error}</p>}
+      {state.loading && !state.entries.length && <p style={{ color: '#64748b' }}>Reading the log…</p>}
+      {state.entries.length > 0 && <div className="table-wrap"><table><thead><tr><th>When</th><th>Who</th><th>Action</th><th>Target</th><th>Detail</th></tr></thead><tbody>
+        {state.entries.map(e => <tr key={e.auditLogId}>
+          <td style={{ whiteSpace: 'nowrap' }}>{e.occurredAt ? `${day(e.occurredAt)} ${String(e.occurredAt).slice(11, 16)}` : '—'}</td>
+          <td><b>{e.actorName || e.actorEmail || (e.actorType === 'System' ? 'System' : 'Unknown')}</b>{e.actorEmail && e.actorName ? <small style={{ display: 'block', color: '#8a96a8' }}>{e.actorEmail}</small> : null}</td>
+          <td><code style={{ fontSize: '11px' }}>{e.eventType}</code></td>
+          <td>{e.entityType ? `${e.entityType}${e.entityId ? ` #${e.entityId}` : ''}` : '—'}</td>
+          <td style={{ maxWidth: '320px', overflow: 'hidden', textOverflow: 'ellipsis' }}>{e.detailsJson || '—'}</td>
+        </tr>)}
+      </tbody></table></div>}
+      {!state.loading && !state.entries.length && !state.error && <p style={{ color: '#64748b' }}>Nothing recorded yet.</p>}
     </section>
   </>;
 }
@@ -819,7 +881,7 @@ function App() {
 
   const asOf = day(health?.asOfDate) || '—';
   const canManage = ['Owner', 'OperationsManager', 'WarehouseManager'].includes(session?.user?.role);
-  const titles = { overview: 'Overview', inventory: 'Inventory', warehouses: 'Warehouses', team: 'Team', orders: 'Replenishment', slow: 'Slow moving', excess: 'Excess stock', import: 'Import data', insights: 'Wasel AI Assistant' };
+  const titles = { overview: 'Overview', inventory: 'Inventory', warehouses: 'Warehouses', team: 'Team', audit: 'Audit log', orders: 'Replenishment', slow: 'Slow moving', excess: 'Excess stock', import: 'Import data', insights: 'Wasel AI Assistant' };
 
   const totals = useMemo(() => {
     const warehouses = health?.warehouses || [];
@@ -911,6 +973,7 @@ function App() {
     : page === 'inventory' ? <InventoryPage token={token} onUnauthorized={onUnauthorized} query={query} canManage={canManage} />
     : page === 'warehouses' ? <WarehousesPage token={token} onUnauthorized={onUnauthorized} canManage={canManage} />
     : page === 'team' ? <TeamPage token={token} onUnauthorized={onUnauthorized} session={session} />
+    : page === 'audit' ? <AuditPage token={token} onUnauthorized={onUnauthorized} />
     : page === 'orders' ? <Orders />
     : page === 'slow' ? <SlowMoving />
     : page === 'excess' ? <ExcessStock />
