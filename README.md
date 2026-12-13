@@ -297,8 +297,21 @@ dotnet run
 ```
 
 The `Get-Content` loop is the PowerShell equivalent of `set -a; source .env`: it loads each line into
-the process environment, which is what the API actually reads. Then open a second PowerShell window
-for `cd frontend; npm install; npm run dev`.
+the process environment, which is what the API actually reads. Those variables last only for that
+window, so run the migration, the import and the API from the same window; a new window needs the
+loop again. Then open a second PowerShell window for `cd frontend; npm install; npm run dev`.
+
+Four things that catch people on Windows:
+
+- **`dotnet ef` after install.** `dotnet tool install --global` writes to `%USERPROFILE%\.dotnet\tools`.
+  Open a new terminal after installing, or that folder is not on `PATH` yet and `dotnet ef` reports
+  "command not found".
+- **Python.** If `python` is not recognised, the Windows launcher is usually `py`, so run
+  `py data/generate_demo_data.py`.
+- **The verification script is bash.** `scripts/verify-api.sh` needs Git Bash or WSL; it will not run
+  in PowerShell. Everything it checks can also be done by hand with the API running.
+- **Port 5432.** Keep the default PostgreSQL port during install. If something else already uses it,
+  change `WASEL_CONNECTION` in `.env` to match instead of moving the database.
 
 **Proven paths.** Step 3 was verified end to end on a fresh clone against a local PostgreSQL 16 on
 port 5432, including the import, the seed and a real sign-in. Docker was not available where that
