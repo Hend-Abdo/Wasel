@@ -12,14 +12,15 @@ public static class AuditEndpoints
 {
     public static void MapAuditEndpoints(this WebApplication app)
     {
-        app.MapGet("/api/audit", async (HttpContext http, WaselDbContext db, int? take, string? eventType) =>
+        app.MapGet("/api/audit", async (HttpContext http, WaselDbContext db, int? take, int? skip, string? eventType) =>
         {
             var tenant = TenantContext.FromClaims(http.User);
             if (tenant is null) return Results.Unauthorized();
             if (!tenant.IsOwner)
                 return Results.Json(new { error = "Only the owner can read the audit log." }, statusCode: 403);
 
-            var limit = take is > 0 and <= 500 ? take.Value : 100;
+            var limit = take is > 0 and <= 200 ? take.Value : 50;
+            var offset = skip is > 0 ? skip.Value : 0;
 
             var query = db.AuditLogs.AsNoTracking()
                 .Where(a => a.CompanyId == tenant.CompanyId || (a.CompanyId == null && a.EventType.StartsWith("auth.")));
@@ -30,8 +31,14 @@ public static class AuditEndpoints
                 query = query.Where(a => a.EventType == filter);
             }
 
+            // The total is counted over the same filter, so the page can say "showing 51-100 of 137"
+            // without a second round trip from the client.
+            var total = await query.CountAsync();
+
             var rows = await query
                 .OrderByDescending(a => a.OccurredAt)
+                .ThenByDescending(a => a.AuditLogId)
+                .Skip(offset)
                 .Take(limit)
                 .Select(a => new
                 {
@@ -56,7 +63,16 @@ public static class AuditEndpoints
                 .OrderBy(x => x)
                 .ToListAsync();
 
-            return Results.Ok(new { count = rows.Count, actions, entries = rows });
+            return Results.Ok(new
+            {
+                count = rows.Count,
+                total,
+                skip = offset,
+                take = limit,
+                hasMore = offset + rows.Count < total,
+                actions,
+                entries = rows
+            });
         }).RequireAuthorization("OwnerOnly");
     }
 }
