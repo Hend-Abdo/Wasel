@@ -107,6 +107,13 @@ public class SupplierDocument
     public int PageCount { get; set; }
     public int CharacterCount { get; set; }
     public int ChunkCount { get; set; }
+    /// <summary>
+    /// Which embedding model produced this document's vectors, e.g. gemini-embedding-001 (3072
+    /// dimensions). Null when the document was stored without a model key. Retrieval only compares
+    /// vectors from the same model, so a model change degrades to keyword search instead of scoring
+    /// incompatible vectors against each other.
+    /// </summary>
+    public string? EmbeddingModel { get; set; }
     public bool IsSample { get; set; }
     public int UploadedByUserId { get; set; }
     public DateTime UploadedAt { get; set; }
