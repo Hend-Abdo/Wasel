@@ -176,6 +176,8 @@ check "second company's excess report is empty" 0 "$(code "$BASE/api/excess-stoc
 
 echo "== documents and the assistant's document tool =="
 check "the document list answers with no documents" 200 "$(code "$BASE/api/documents" -H "$AUTH")"
+check "the embedding model is the expected one" "gemini-embedding-001" "$(code "$BASE/api/documents" -H "$AUTH" >/dev/null; jqv .embeddingModel)"
+check "and reports 3072 dimensions" "3072" "$(code "$BASE/api/documents" -H "$AUTH" >/dev/null; jqv .embeddingDimensions)"
 BEFORE=$(code "$BASE/api/documents" -H "$AUTH" >/dev/null; jqv .count)
 EMPTY_ANSWER=$(code -X POST "$BASE/api/assistant/ask" -H "$AUTH" -H 'Content-Type: application/json' -d '{"question":"What does the supply contract say about penalties?"}' >/dev/null; jqv .tool)
 if [ "$BEFORE" = "0" ]; then
