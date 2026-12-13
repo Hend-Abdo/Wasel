@@ -281,6 +281,21 @@ verification ran, so the `docker compose` line is the one step that has not been
 is the official `postgres:16` image with the same database name, user and password the default
 connection string expects.
 
+### Documents and the assistant
+
+The assistant can read documents a company uploads - supplier price lists, contracts, delivery notes - and answer questions about them, quoting the passage with its file name and page. Upload from the Documents page; PDF, plain text, markdown and csv are accepted, up to 8 MB. A PDF with no selectable text (a scan) is refused rather than stored as nothing.
+
+Two rules hold by construction, not by prompt wording:
+
+- Inventory figures come only from SQL. The five inventory tools never read a document.
+- Document answers come only from retrieved passages. The document tool has no access to a stock query, and every passage it returns carries its file name and page.
+
+A question that needs both calls both tools and keeps the two sources separate in the answer.
+
+**How search works.** Chunks of about 1,200 characters are stored in PostgreSQL with their page number. When `WASEL_LLM_API_KEY` is set, each chunk also gets an embedding from Gemini's `text-embedding-004` and a question is ranked by cosine similarity; without a key the search falls back to keyword overlap, so the feature works either way. Embeddings are stored as a `double precision[]` column and similarity is computed in the API.
+
+**Why not pgvector.** The official `postgres:16` image does not ship the `vector` extension, so requiring it would break a fresh clone on a machine that has Docker and nothing else. At the scale of a demo - a few hundred chunks - an approximate index buys nothing and adds a setup step and a failure mode. If the document set ever grows past tens of thousands of chunks, the upgrade path is to switch the image to `pgvector/pgvector:pg16`, enable the extension and add an HNSW index on the embedding column; nothing in the API's contract changes.
+
 ### Password resets
 
 There is no email service behind this deployment, so a reset never sends mail. The owner opens the Team page, picks a member and issues a one-time code. The code is ten characters in four-three-two groups, shown once, expires after 30 minutes, works once, and five wrong tries burn it. Only a hash of it is stored, so the database cannot be turned back into a reset. The owner hands the code over themselves and the person sets a new password from the "Set a new password" link on the sign-in screen. Anyone already signed in can change their own password with their current one. Every issue, completion and change writes an audit row.
@@ -288,6 +303,9 @@ There is no email service behind this deployment, so a reset never sends mail. T
 If you later wire up a mail provider, the endpoint to replace is `POST /api/auth/users/{userId}/reset-code`; the code format, expiry and single-use rules are all in `Endpoints/AuthEndpoints.cs`.
 
 ### Test it
+
+`scripts/verify-api.sh` runs 103 checks against a running API and a seeded database, including the document upload and the assistant's document tool. It is idempotent: it removes the people and documents it creates, so repeated runs do not pile up rows. One trap: the sign-in lockout is stored in the database, so if you run it in a tight loop the owner stays locked for the configured window. Give it a fresh window, or clear `FailedLoginCount` and `LockoutEndAt` on the owner row.
+
 
 ```bash
 scripts/verify-api.sh http://localhost:5000 owner@wasel.local 'your-demo-password'
