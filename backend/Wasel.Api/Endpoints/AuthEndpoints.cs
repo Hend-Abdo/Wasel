@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using Wasel.Api.Security;
 using Microsoft.EntityFrameworkCore;
 using Wasel.Api.Auth;
 using Wasel.Api.Data;
@@ -25,6 +26,19 @@ public static class AuthEndpoints
     private const int MinPasswordLength = 10;
     private const int MaxFailedLogins = 5;
     private static readonly TimeSpan Lockout = TimeSpan.FromMinutes(15);
+
+    // How hard a single address may push before it is stopped, whatever account it is aiming at.
+    private static int AddressAttempts => EnvInt("WASEL_LOCKOUT_ATTEMPTS", 10);
+    private static TimeSpan AddressWindow => TimeSpan.FromMinutes(EnvInt("WASEL_LOCKOUT_WINDOW_MINUTES", 15));
+    private static TimeSpan AddressLockout => TimeSpan.FromMinutes(EnvInt("WASEL_LOCKOUT_MINUTES", 15));
+
+    // The per-account lockout the database enforces, separate from the address throttle above.
+    private static TimeSpan AccountLockout => TimeSpan.FromMinutes(EnvInt("WASEL_ACCOUNT_LOCKOUT_MINUTES", 15));
+
+    private static int EnvInt(string name, int fallback)
+        => int.TryParse(Environment.GetEnvironmentVariable(name), out var value) && value > 0 ? value : fallback;
+
+    private static string Address(HttpContext http) => http.Connection.RemoteIpAddress?.ToString() ?? "unknown";
 
     public static void MapAuthEndpoints(this WebApplication app)
     {
@@ -83,30 +97,75 @@ public static class AuthEndpoints
                 company.CompanyId, company.Name));
         });
 
-        app.MapPost("/api/auth/login", async (LoginRequest body, WaselDbContext db, TokenService tokens) =>
+        app.MapPost("/api/auth/login", async (LoginRequest body, HttpContext http, WaselDbContext db, TokenService tokens) =>
         {
             var email = (body.Email ?? string.Empty).Trim().ToLowerInvariant();
             if (!IsEmail(email) || string.IsNullOrEmpty(body.Password))
                 return Results.BadRequest(new { error = "Enter your email and password." });
+
+            var address = Address(http);
+            var addressKey = "login:" + address;
+            if (AttemptThrottle.IsLocked(addressKey, out var retryAfter))
+                return TooMany(retryAfter, "Too many sign-in attempts from this address.");
 
             db.TenantCompanyId = 0;
             var user = await db.AppUsers.FirstOrDefaultAsync(u => u.Email == email);
             // Same answer whether the address is unknown or the password is wrong: the response must not
             // tell an attacker which addresses exist.
             if (user is null || !user.IsActive)
+            {
+                // Unknown addresses are counted against the caller too: otherwise trying many
+                // different emails would never trip the address throttle.
+                if (AttemptThrottle.RegisterFailure(addressKey, AddressAttempts, AddressWindow, AddressLockout))
+                {
+                    db.AuditLogs.Add(new AuditLog
+                    {
+                        CompanyId = null,
+                        ActorType = ActorType.System,
+                        EventType = "auth.lockout",
+                        EntityType = "AppUser",
+                        IpAddress = address,
+                        DetailsJson = "{\"scope\":\"address\"}",
+                        OccurredAt = DateTime.SpecifyKind(DateTime.UtcNow, DateTimeKind.Unspecified)
+                    });
+                    await db.SaveChangesAsync();
+                    return TooMany(AddressLockout, "Too many sign-in attempts from this address.");
+                }
                 return Results.Json(new { error = "Email or password is incorrect." }, statusCode: 401);
+            }
             if (user.LockoutEndAt is { } until && until > DateTime.UtcNow)
                 return Results.Json(new { error = $"Too many failed attempts. Try again after {until:HH:mm} UTC." }, statusCode: 423);
 
             if (!PasswordHasher.Verify(body.Password, user.PasswordHash))
             {
                 user.FailedLoginCount++;
+                var accountLocked = false;
                 if (user.FailedLoginCount >= MaxFailedLogins)
                 {
-                    user.LockoutEndAt = DateTime.UtcNow.Add(Lockout);
+                    user.LockoutEndAt = DateTime.UtcNow.Add(AccountLockout);
                     user.FailedLoginCount = 0;
+                    accountLocked = true;
+                }
+                var addressLocked = AttemptThrottle.RegisterFailure(addressKey, AddressAttempts, AddressWindow, AddressLockout);
+                if (accountLocked || addressLocked)
+                {
+                    db.AuditLogs.Add(new AuditLog
+                    {
+                        CompanyId = null,
+                        ActorType = ActorType.System,
+                        EventType = "auth.lockout",
+                        EntityType = "AppUser",
+                        EntityId = user.UserId,
+                        IpAddress = address,
+                        DetailsJson = accountLocked ? "{\"scope\":\"account\"}" : "{\"scope\":\"address\"}",
+                        OccurredAt = DateTime.SpecifyKind(DateTime.UtcNow, DateTimeKind.Unspecified)
+                    });
                 }
                 await db.SaveChangesAsync();
+                if (addressLocked)
+                    return TooMany(AddressLockout, "Too many sign-in attempts from this address.");
+                if (accountLocked)
+                    return Results.Json(new { error = "Too many failed attempts. Try again in " + (int)AccountLockout.TotalMinutes + " minutes." }, statusCode: 423);
                 return Results.Json(new { error = "Email or password is incorrect." }, statusCode: 401);
             }
 
@@ -120,6 +179,7 @@ public static class AuthEndpoints
             user.FailedLoginCount = 0;
             user.LockoutEndAt = null;
             user.LastLoginAt = DateTime.UtcNow;
+            AttemptThrottle.Clear(addressKey);
             await db.SaveChangesAsync();
 
             var issued = tokens.Issue(user, membership.Company, membership.Role);
@@ -344,6 +404,28 @@ public static class AuthEndpoints
             if (membership?.User is null)
                 return Results.NotFound(new { error = "That person is not in your company." });
 
+            var issueKey = "reset-code:" + tenant.UserId;
+            if (AttemptThrottle.IsLocked(issueKey, out var issueRetry))
+                return TooMany(issueRetry, "Too many reset codes issued. Wait a few minutes before issuing another.");
+
+            // Ten codes in ten minutes is already unusual for one owner; past that, stop and audit it.
+            if (AttemptThrottle.RegisterFailure(issueKey, 10, TimeSpan.FromMinutes(10), TimeSpan.FromMinutes(10)))
+            {
+                db.AuditLogs.Add(new AuditLog
+                {
+                    CompanyId = tenant.CompanyId,
+                    ActorType = ActorType.User,
+                    ActorUserId = tenant.UserId,
+                    EventType = "auth.lockout",
+                    EntityType = "PasswordReset",
+                    EntityId = userId,
+                    DetailsJson = "{\"scope\":\"reset-code\"}",
+                    OccurredAt = DateTime.SpecifyKind(DateTime.UtcNow, DateTimeKind.Unspecified)
+                });
+                await db.SaveChangesAsync();
+                return TooMany(TimeSpan.FromMinutes(10), "Too many reset codes issued. Wait a few minutes before issuing another.");
+            }
+
             var code = OneTimeCode();
             var now = DateTime.UtcNow;
             db.PasswordResets.Add(new PasswordReset
@@ -462,6 +544,13 @@ public static class AuthEndpoints
 
 
     /// <summary>A ten-character code from an alphabet without look-alike letters, shown as XXXX-XXXX-XX.</summary>
+    private static IResult TooMany(TimeSpan retryAfter, string message)
+        => Results.Json(new
+        {
+            error = message,
+            retryAfterSeconds = (int)Math.Ceiling(retryAfter.TotalSeconds)
+        }, statusCode: 429);
+
     // The account the CSV import runs as. Deactivating or removing it would silently stop imports.
     private static bool IsSystemAccount(string? email)
         => string.Equals((email ?? string.Empty).Trim(), "system@wasel.local", StringComparison.OrdinalIgnoreCase);
