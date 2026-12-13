@@ -92,6 +92,44 @@ public class Product
 }
 
 /// <summary>One uploaded file: who, when, its fingerprint and its lifecycle status.</summary>
+/// <summary>
+/// A document a company uploaded for the assistant to read: a supplier price list, a contract, a
+/// delivery note. The text is stored with the document so answers can quote it back with the file
+/// name and page, and it is never used as a source of inventory figures.
+/// </summary>
+public class SupplierDocument
+{
+    public long SupplierDocumentId { get; set; }
+    public int CompanyId { get; set; }
+    public string FileName { get; set; } = string.Empty;
+    public string ContentType { get; set; } = string.Empty;
+    public long FileSizeBytes { get; set; }
+    public int PageCount { get; set; }
+    public int CharacterCount { get; set; }
+    public int ChunkCount { get; set; }
+    public bool IsSample { get; set; }
+    public int UploadedByUserId { get; set; }
+    public DateTime UploadedAt { get; set; }
+    public Company? Company { get; set; }
+}
+
+/// <summary>
+/// One passage of a document, with its embedding. The embedding is stored as an array rather than a
+/// pgvector column so the schema applies on any PostgreSQL 16 without an extension; similarity is
+/// computed in the API over a company's chunks, which is small by design.
+/// </summary>
+public class DocumentChunk
+{
+    public long DocumentChunkId { get; set; }
+    public int CompanyId { get; set; }
+    public long SupplierDocumentId { get; set; }
+    public int ChunkIndex { get; set; }
+    public int PageNumber { get; set; }
+    public string Content { get; set; } = string.Empty;
+    public double[] Embedding { get; set; } = Array.Empty<double>();
+    public SupplierDocument? Document { get; set; }
+}
+
 public class ImportBatch
 {
     public long ImportBatchId { get; set; }
