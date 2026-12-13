@@ -208,6 +208,7 @@ The API reads:
 | `WASEL_LLM_BASE_URL` | e.g. `https://generativelanguage.googleapis.com/v1beta` |
 | `WASEL_LLM_API_KEY` | the provider key. Backend only, never a `VITE_` variable. |
 | `WASEL_LLM_THINKING` | `low`, `high`, or empty for the model default |
+| `WASEL_EMBEDDING_MODEL` | Defaults to `gemini-embedding-001`, which returns 3072 dimensions. Changing it is safe: passages embedded with the old model are searched by keyword rather than compared against incompatible vectors. |
 | `WASEL_LOCKOUT_ATTEMPTS` / `WASEL_LOCKOUT_WINDOW_MINUTES` / `WASEL_LOCKOUT_MINUTES` | Failed sign-in attempts allowed from one address, the window they are counted over, and how long that address is stopped. Defaults 10 / 15 / 15. |
 | `WASEL_ACCOUNT_LOCKOUT_MINUTES` | How long one account stays locked after five failed passwords. Default 15. |
 
@@ -252,7 +253,7 @@ to `backend/Wasel.Api`, so the sequence changes directory once, on purpose.
 ```bash
 set -a; source .env; set +a                 # the API reads process environment variables, not the file
 python3 data/generate_demo_data.py          # from the repository root
-dotnet tool install --global dotnet-ef      # once, if you do not have it
+dotnet tool install --global dotnet-ef --version 8.*   # once; 8.x matches the net8.0 projects
 cd backend/Wasel.Api
 dotnet ef database update
 dotnet run -- import --company "Wasel Demo Distribution" \
@@ -268,12 +269,36 @@ first, you get a company with an owner and no stock, and the import adds a secon
 
 **4. Frontend, in a second terminal**
 
+Node 20.19 or newer is required (`frontend/package.json` declares `^20.19.0 || >=22.12.0`); 22 or 24
+LTS is the safe choice.
+
 ```bash
 cd frontend && npm install && npm run dev   # http://localhost:5173
 ```
 
 Sign in with the email and password from `.env`. You should land on the Overview with the imported
 figures.
+
+**On Windows, in PowerShell.** The same steps, written for PowerShell, which is what most Windows
+laptops will use:
+
+```powershell
+Copy-Item .env.example .env
+# edit .env: WASEL_JWT_KEY, WASEL_SEED_DEMO=true, WASEL_SEED_OWNER_PASSWORD
+Get-Content .env | ForEach-Object {
+  if ($_ -match '^\s*([A-Z_]+)=(.*)$') { [Environment]::SetEnvironmentVariable($matches[1], $matches[2].Trim('"'), 'Process') }
+}
+python data/generate_demo_data.py
+dotnet tool install --global dotnet-ef --version 8.*
+cd backend/Wasel.Api
+dotnet ef database update
+dotnet run -- import --company "Wasel Demo Distribution" --warehouses ../../data/warehouses_to_create.csv --stock ../../data/stock_2026-09-30.csv --sales ../../data/sales_2026-07-01_to_2026-09-30.csv
+dotnet run
+```
+
+The `Get-Content` loop is the PowerShell equivalent of `set -a; source .env`: it loads each line into
+the process environment, which is what the API actually reads. Then open a second PowerShell window
+for `cd frontend; npm install; npm run dev`.
 
 **Proven paths.** Step 3 was verified end to end on a fresh clone against a local PostgreSQL 16 on
 port 5432, including the import, the seed and a real sign-in. Docker was not available where that
