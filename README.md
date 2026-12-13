@@ -215,20 +215,67 @@ The frontend reads only `VITE_API_URL`.
 
 ### Run it
 
+One sequence, from the root of the repository. Copy the block, change the three values marked in
+`.env`, and it works. Every command below is written from the repository root on purpose.
+
+**1. Environment**
+
 ```bash
-cp .env.example .env            # fill in WASEL_JWT_KEY, WASEL_LLM_API_KEY, set WASEL_SEED_DEMO=true
-docker compose up -d            # PostgreSQL 16
-cd backend/Wasel.Api && dotnet ef database update
-python3 data/generate_demo_data.py
-# the import creates the company; run it before WASEL_SEED_DEMO so the demo owner joins that
-# company rather than creating a second one
-dotnet run -- import --company "Wasel Demo Distribution" \
-  --warehouses ../../data/warehouses_to_create.csv \
-  --stock ../../data/stock_2026-09-30.csv \
-  --sales ../../data/sales_2026-07-01_to_2026-09-30.csv
-dotnet run                      # API on http://localhost:5000
-cd ../../frontend && npm install && npm run dev
+cp .env.example .env
 ```
+
+Open `.env` and set three things:
+
+- `WASEL_JWT_KEY` - any long random string. Generate one with `openssl rand -base64 48`.
+- `WASEL_SEED_DEMO=true` and `WASEL_SEED_OWNER_PASSWORD` - the owner account you will sign in with.
+- `WASEL_LLM_API_KEY` - optional. Without it the assistant answers from its rules engine.
+
+`.env` is gitignored. Never commit it.
+
+**2. Database**
+
+PostgreSQL 16, either way:
+
+```bash
+docker compose up -d          # A: if Docker is installed
+```
+
+or use a PostgreSQL 16 you already run, with a database and user both named `wasel`, and leave
+`WASEL_CONNECTION` in `.env` pointing at it. The default in `.env.example` is
+`Host=localhost;Port=5432;Database=wasel;Username=wasel;Password=wasel`.
+
+**3. Schema, demo data, then the API**
+
+```bash
+set -a; source .env; set +a                 # the API reads process environment variables, not the file
+dotnet tool install --global dotnet-ef      # once, if you do not have it
+dotnet ef database update --project backend/Wasel.Api
+python3 data/generate_demo_data.py          # writes the CSVs into data/
+dotnet run --project backend/Wasel.Api -- import --company "Wasel Demo Distribution" \
+  --warehouses data/warehouses_to_create.csv \
+  --stock data/stock_2026-09-30.csv \
+  --sales data/sales_2026-07-01_to_2026-09-30.csv
+dotnet run --project backend/Wasel.Api      # API on http://localhost:5000
+```
+
+Order matters: the import creates the company, and the demo owner joins the first company it finds,
+so the import runs before the API's first start with `WASEL_SEED_DEMO=true`. If you start the API
+first, you get a company with an owner and no stock, and the import adds a second company.
+
+**4. Frontend, in a second terminal**
+
+```bash
+cd frontend && npm install && npm run dev   # http://localhost:5173
+```
+
+Sign in with the email and password from `.env`. You should land on the Overview with the imported
+figures.
+
+**Proven paths.** Step 3 was verified end to end on a fresh clone against a local PostgreSQL 16 on
+port 5432, including the import, the seed and a real sign-in. Docker was not available where that
+verification ran, so the `docker compose` line is the one step that has not been exercised here; it
+is the official `postgres:16` image with the same database name, user and password the default
+connection string expects.
 
 ### Password resets
 
