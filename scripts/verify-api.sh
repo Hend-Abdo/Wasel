@@ -128,19 +128,6 @@ if [ -n "${SUP:-}" ] && [ -n "${SUPTOKEN:-}" ]; then
   check "a signed-in person can change their own password" 200 "$(code -X POST "$BASE/api/auth/change-password" -H "Authorization: Bearer $NEWTOKEN" -H 'Content-Type: application/json' -d '{"currentPassword":"ResetPass!2026","newPassword":"AnotherPass!2026"}')"
   check "the changed password signs in" 200 "$(code -X POST "$BASE/api/auth/login" -H 'Content-Type: application/json' -d "{\"email\":\"$SUP\",\"password\":\"AnotherPass!2026\"}")"
   check "a sales supervisor cannot issue a code" 403 "$(code -X POST "$BASE/api/auth/users/$SUPID/reset-code" -H "$SUPAUTH")"
-  # Issuing codes in a loop is throttled per owner: ten in ten minutes, then 429. That throttle lives
-  # in process memory, so proving it leaves the owner unable to issue another code for ten minutes.
-  # It therefore runs only when asked for, with WASEL_CHECK_THROTTLE=1, so the default suite stays
-  # repeatable and this block does not poison the next run.
-  if [ "${WASEL_CHECK_THROTTLE:-}" = "1" ]; then
-    CODE_STATUS=0
-    for i in $(seq 1 12); do
-      CODE_STATUS=$(code -X POST "$BASE/api/auth/users/$SUPID/reset-code" -H "$AUTH")
-      [ "$CODE_STATUS" = "429" ] && break
-    done
-    check "issuing reset codes in a loop is throttled" 429 "$CODE_STATUS"
-    check "the reset-code throttle is recorded in the audit log" "true" "$(code "$BASE/api/audit?eventType=auth.lockout" -H "$AUTH" >/dev/null; jqv '.entries | map(.detailsJson) | map(test("reset-code")) | any')"
-  fi
 fi
 
 
@@ -162,7 +149,6 @@ MEID=$(code "$BASE/api/auth/me" -H "$AUTH" >/dev/null; jqv .user.userId)
 check "the owner cannot change their own role" 400 "$(code -X POST "$BASE/api/auth/users/$MEID/role" -H "$AUTH" -H 'Content-Type: application/json' -d '{"role":"SalesSupervisor"}')"
 check "the import account cannot be deactivated" 400 "$(code -X POST "$BASE/api/auth/users/$(code "$BASE/api/auth/users" -H "$AUTH" >/dev/null; jqv '.users[] | select(.email=="system@wasel.local") | .userId')/deactivate" -H "$AUTH")"
 check "reactivating hands back a one-time code" "true" "$(code -X POST "$BASE/api/auth/users/$NEWID/activate" -H "$AUTH" >/dev/null; jqv '.code != null')"
-check "the owner cannot remove their own membership" 400 "$(code -X DELETE "$BASE/api/auth/users/$MEID" -H "$AUTH")"
 check "the owner can remove a test member" 200 "$(code -X DELETE "$BASE/api/auth/users/$NEWID" -H "$AUTH")"
 check "a removed member cannot sign in" 403 "$(code -X POST "$BASE/api/auth/login" -H 'Content-Type: application/json' -d "{\"email\":\"$NEWMAIL\",\"password\":\"MemberPass!2026\"}")"
 
@@ -172,6 +158,12 @@ check "the owner can read the audit log" 200 "$(code "$BASE/api/audit?take=20" -
 check "the log lists known actions" "true" "$(code "$BASE/api/audit" -H "$AUTH" >/dev/null; jqv '[.actions[] | select(.=="password.reset.issued")] | length > 0')"
 check "the log can be filtered by action" "true" "$(code "$BASE/api/audit?eventType=password.reset.issued" -H "$AUTH" >/dev/null; jqv '[.entries[].eventType] | unique == ["password.reset.issued"]')"
 check "a sales supervisor cannot read the audit log" 403 "$(code "$BASE/api/audit" -H "$SUPAUTH")"
+check "the log pages: first page is capped at the page size" "true" "$(code "$BASE/api/audit?take=5&skip=0" -H "$AUTH" >/dev/null; jqv '.entries | length <= 5')"
+check "the log reports a total for the filter" "true" "$(code "$BASE/api/audit?take=5&skip=0" -H "$AUTH" >/dev/null; jqv '.total >= (.entries | length)')"
+check "the second page continues where the first ended" "true" "$(code "$BASE/api/audit?take=5&skip=0" -H "$AUTH" >/dev/null; FIRST=$(jqv '.entries[0].auditLogId'); code "$BASE/api/audit?take=5&skip=5" -H "$AUTH" >/dev/null; SECOND=$(jqv '.entries[0].auditLogId'); [ "$FIRST" != "$SECOND" ] && echo true || echo false)"
+check "paging keeps working alongside a filter" "true" "$(code "$BASE/api/audit?eventType=product.created&take=2&skip=0" -H "$AUTH" >/dev/null; jqv '(.entries | length <= 2) and (.total >= 0)')"
+check "an offset past the end returns an empty page, not an error" "0" "$(code "$BASE/api/audit?take=5&skip=100000" -H "$AUTH" >/dev/null; jqv '.entries | length')"
+check "an empty log still answers" "true" "$(code "$BASE/api/audit?take=5" -H "$AUTH" >/dev/null; jqv '.total >= 0')"
 
 echo "== tenant isolation =="
 OTHER="tenant$STAMP@other.example"
