@@ -889,7 +889,7 @@ function DocumentsPage({ token, onUnauthorized }) {
       {notice && <p className={notice.ok ? 'ask-hint' : 'ask-error'} style={{ margin: '10px 0 0' }}>{notice.ok ? null : <AlertCircle size={15} />} {notice.text}</p>}
     </section>
     <section className="panel full-panel">
-      <div className="panel-head"><div><h3>Uploaded documents</h3><p>{state.documents.length} file(s). Search mode: {state.semanticSearch ? 'by meaning (embeddings)' : 'by keyword (no model key)'}.</p></div><button className="secondary-btn" onClick={load}><RefreshCw size={15} /> Refresh</button></div>
+      <div className="panel-head"><div><h3>Uploaded documents <span className={`status ${state.semanticSearch ? 'good' : 'danger'}`} style={{ marginInlineStart: '8px', verticalAlign: 'middle' }}>{state.semanticSearch ? 'Semantic search on' : 'Keyword search only'}</span></h3><p>{state.documents.length} file(s). {state.semanticSearch ? 'Questions are matched by meaning, using embeddings.' : 'No model key, so questions are matched by keyword. Set WASEL_LLM_API_KEY to search by meaning.'}</p></div><button className="secondary-btn" onClick={load}><RefreshCw size={15} /> Refresh</button></div>
       {state.error && <p className="ask-error" style={{ margin: '0 0 12px' }}><AlertCircle size={15} /> {state.error}</p>}
       {state.loading && !state.documents.length && <p style={{ color: '#64748b' }}>Reading…</p>}
       {!state.loading && !state.documents.length && !state.error && <p style={{ color: '#64748b' }}>No documents yet. Upload a price list or a contract and ask the assistant about it.</p>}
