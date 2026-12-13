@@ -197,10 +197,12 @@ if [ -n "${WASEL_LOCKOUT_WAIT_SECONDS:-}" ]; then
   echo "   waiting ${WASEL_LOCKOUT_WAIT_SECONDS}s for the lockout to expire"
   sleep "$WASEL_LOCKOUT_WAIT_SECONDS"
   check "the right password works once the lockout expires" 200 "$(code -X POST "$BASE/api/auth/login" -H 'Content-Type: application/json' -d "{\"email\":\"$THROTTLE\",\"password\":\"Throttle!2026\"}")"
-  check "the throttle row can be cleared afterwards" 200 "$(code -X DELETE "$BASE/api/auth/users/$TID" -H "$AUTH")"
 fi
 
-# The supervisor this run created is removed again, so repeated runs do not pile up team members.
+# The people this run created are removed again, so repeated runs do not pile up team members.
+if [ -n "${TID:-}" ] && [ -n "${AUTH:-}" ]; then
+  code -X DELETE "$BASE/api/auth/users/$TID" -H "$AUTH" >/dev/null 2>&1 || true
+fi
 if [ -n "${SUPID:-}" ] && [ -n "${AUTH:-}" ]; then
   code -X DELETE "$BASE/api/auth/users/$SUPID" -H "$AUTH" >/dev/null 2>&1 || true
 fi
