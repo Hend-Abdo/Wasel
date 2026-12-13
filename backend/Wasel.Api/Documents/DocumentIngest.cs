@@ -121,6 +121,9 @@ public sealed class DocumentIngest
         if (chunks.Count == 0)
             return new Result(false, "That file has no text to index.", null, 0, pageCount, false);
 
+        var embedder = new EmbeddingClient(_options);
+        var embedded = embedder.IsConfigured;
+
         var document = new SupplierDocument
         {
             CompanyId = companyId,
@@ -130,6 +133,7 @@ public sealed class DocumentIngest
             PageCount = pageCount,
             CharacterCount = text.Length,
             ChunkCount = chunks.Count,
+            EmbeddingModel = embedded ? embedder.Model : null,
             IsSample = isSample,
             UploadedByUserId = userId,
             UploadedAt = DateTime.SpecifyKind(DateTime.UtcNow, DateTimeKind.Unspecified)
@@ -137,8 +141,6 @@ public sealed class DocumentIngest
         _db.SupplierDocuments.Add(document);
         await _db.SaveChangesAsync(ct);
 
-        var embedder = new EmbeddingClient(_options);
-        var embedded = embedder.IsConfigured;
         var vectors = embedded
             ? await embedder.EmbedAsync(chunks.Select(c => c.Content).ToList(), ct)
             : new List<double[]>();
