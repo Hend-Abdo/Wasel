@@ -204,7 +204,7 @@ The API reads:
 | `WASEL_JWT_KEY` | JWT signing key (any long random string). Without it a random key is generated per process and tokens stop working on restart. |
 | `WASEL_SEED_DEMO` / `WASEL_SEED_OWNER_EMAIL` / `WASEL_SEED_OWNER_PASSWORD` | Optional local seed of one owner account. Off unless `true`. |
 | `WASEL_LLM_PROVIDER` | `gemini` (native API) or `openai` (any OpenAI-compatible endpoint) |
-| `WASEL_LLM_MODEL` | e.g. `gemini-flash-latest` |
+| `WASEL_LLM_MODEL` | Defaults to `gemini-2.5-flash`. That is deliberate: the backend computes every figure in SQL and the model only chooses a tool and explains what it is handed, so a larger model adds cost without adding accuracy. |
 | `WASEL_LLM_BASE_URL` | e.g. `https://generativelanguage.googleapis.com/v1beta` |
 | `WASEL_LLM_API_KEY` | the provider key. Backend only, never a `VITE_` variable. |
 | `WASEL_LLM_THINKING` | `low`, `high`, or empty for the model default |
