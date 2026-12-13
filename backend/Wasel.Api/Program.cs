@@ -144,6 +144,7 @@ app.UseAuthorization();
 app.MapAuthEndpoints();
 app.MapCatalogEndpoints();
 app.MapAuditEndpoints();
+app.MapDocumentEndpoints();
 
 if (jwt.GeneratedKey)
     app.Logger.LogWarning("WASEL_JWT_KEY is not set: a random signing key was generated for this process, so tokens stop working when it restarts. Set WASEL_JWT_KEY for anything but a quick local run.");
