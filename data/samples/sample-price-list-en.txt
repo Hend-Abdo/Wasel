@@ -1,0 +1,17 @@
+SAMPLE DOCUMENT - not a real supplier. Generated for the Wasel demo.
+
+NILE FOODS COMPANY - SUPPLIER PRICE LIST
+Valid from 1 September 2026 to 31 December 2026. Prices in Egyptian pounds, per case, excluding VAT.
+
+Product                     Pack            Price/case   Minimum order   Lead time
+Rice 5kg                    case of 6       320.00       20 cases        7 days
+Sunflower oil 1L            case of 12       95.00       12 cases        5 days
+White sugar 1kg             case of 10       140.00       15 cases        6 days
+Pasta penne 500g            case of 20       180.00       10 cases        4 days
+Tomato paste 400g           case of 24       260.00       8 cases         5 days
+Tea bags 100s               case of 12       210.00       10 cases        9 days
+Bottled water 1.5L          case of 12        55.00       30 cases        3 days
+
+Payment terms: 30 days from invoice date.
+Delivery: free within Cairo and Giza on orders above 15,000 EGP; otherwise 350 EGP per drop.
+Returns: damaged cases are replaced if reported within 48 hours of delivery.
