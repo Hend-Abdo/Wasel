@@ -28,25 +28,63 @@ public sealed class DocumentIngest
     public sealed record Result(bool Ok, string? Error, long? DocumentId, int ChunkCount, int PageCount, bool Embedded);
 
     /// <summary>
-    /// Reads plain text. PDFs are refused with a clear message rather than silently stored as
-    /// gibberish: see the README for the current state of PDF support.
+    /// Reads text out of an upload. PDFs go through PdfPig; if a PDF cannot be parsed the upload is
+    /// refused with a plain message and nothing is stored, so a bad file can never break the screen.
+    /// Plain text, markdown and csv are read directly.
     /// </summary>
     public static Result Extract(string fileName, string contentType, byte[] bytes, out string text, out int pageCount)
     {
         text = string.Empty;
         pageCount = 0;
+        if (bytes.Length == 0)
+            return new Result(false, "That file is empty.", null, 0, 0, false);
+
         var isPdf = contentType.Contains("pdf", StringComparison.OrdinalIgnoreCase)
                     || fileName.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase);
         if (isPdf)
-            return new Result(false, "PDF text extraction is not enabled in this build. Upload a .txt, .md or .csv file.", null, 0, 0, false);
-        if (bytes.Length == 0)
-            return new Result(false, "That file is empty.", null, 0, 0, false);
+        {
+            var pages = ReadPdf(bytes, out var error);
+            if (error is not null)
+                return new Result(false, error, null, 0, 0, false);
+            if (pages.Count == 0)
+                return new Result(false, "That PDF has no readable text. Scanned PDFs need OCR, which this build does not do.", null, 0, 0, false);
+            pageCount = pages.Count;
+            // Pages are joined with a form feed so the chunker can keep page numbers without guessing.
+            text = string.Join("\f", pages);
+            return new Result(true, null, null, 0, pageCount, false);
+        }
 
         text = Decode(bytes);
         if (string.IsNullOrWhiteSpace(text))
             return new Result(false, "No readable text was found in that file.", null, 0, 0, false);
         pageCount = 1;
         return new Result(true, null, null, 0, 1, false);
+    }
+
+    /// <summary>Extracts one string per PDF page. Any parse failure becomes a readable message.</summary>
+    private static List<string> ReadPdf(byte[] bytes, out string? error)
+    {
+        error = null;
+        var pages = new List<string>();
+        try
+        {
+            using var document = UglyToad.PdfPig.PdfDocument.Open(bytes);
+            foreach (var page in document.GetPages())
+            {
+                var builder = new StringBuilder();
+                foreach (var word in page.GetWords())
+                {
+                    builder.Append(word.Text).Append(' ');
+                }
+                pages.Add(builder.ToString().Trim());
+            }
+        }
+        catch (Exception ex)
+        {
+            pages.Clear();
+            error = "That PDF could not be read (" + ex.GetType().Name + "). Upload a text file, or a PDF with selectable text.";
+        }
+        return pages;
     }
 
     private static string Decode(byte[] bytes)
