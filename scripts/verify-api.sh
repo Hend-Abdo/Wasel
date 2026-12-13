@@ -173,6 +173,27 @@ check "second company cannot read the first company's import batch" 404 "$(code 
 check "second company's excess report is empty" 0 "$(code "$BASE/api/excess-stock" -H "$OAUTH" >/dev/null; jqv '.pairsOverTarget')"
 
 
+
+echo "== documents and the assistant's document tool =="
+check "the document list answers with no documents" 200 "$(code "$BASE/api/documents" -H "$AUTH")"
+BEFORE=$(code "$BASE/api/documents" -H "$AUTH" >/dev/null; jqv .count)
+EMPTY_ANSWER=$(code -X POST "$BASE/api/assistant/ask" -H "$AUTH" -H 'Content-Type: application/json' -d '{"question":"What does the supply contract say about penalties?"}' >/dev/null; jqv .tool)
+if [ "$BEFORE" = "0" ]; then
+  check "a document question with no documents routes to the document tool" "search_documents" "$EMPTY_ANSWER"
+  check "and says there is nothing to quote" "true" "$(code -X POST "$BASE/api/assistant/ask" -H "$AUTH" -H 'Content-Type: application/json' -d '{"question":"What does the supply contract say about penalties?"}' >/dev/null; jqv '.answer | test("No documents have been uploaded"; "i")')"
+fi
+DOCFILE="/tmp/wasel-doc-$STAMP.txt"
+printf 'Verification price list. Rice 5kg costs 320 EGP per case. Lead time 7 days.\n' > "$DOCFILE"
+check "a text document uploads" 200 "$(code -X POST "$BASE/api/documents" -H "$AUTH" -F "file=@$DOCFILE;type=text/plain" -F "sample=true")"
+DOCID=$(jqv .documentId)
+check "the assistant quotes it with the file name" "true" "$(code -X POST "$BASE/api/assistant/ask" -H "$AUTH" -H 'Content-Type: application/json' -d '{"question":"What does the price list say about rice?"}' >/dev/null; jqv '.answer | test("wasel-doc-"; "i")')"
+check "and cites a page" "true" "$(code -X POST "$BASE/api/assistant/ask" -H "$AUTH" -H 'Content-Type: application/json' -d '{"question":"What does the price list say about rice?"}' >/dev/null; jqv '.answer | test("page 1"; "i")')"
+check "an inventory question still answers from SQL" "stock_health" "$(code -X POST "$BASE/api/assistant/ask" -H "$AUTH" -H 'Content-Type: application/json' -d '{"question":"How many units do we have on hand?"}' >/dev/null; jqv .tool)"
+check "a PDF that cannot be parsed is refused" 400 "$(printf '%%PDF-1.4 not really' > /tmp/wasel-bad-$STAMP.pdf; code -X POST "$BASE/api/documents" -H "$AUTH" -F "file=@/tmp/wasel-bad-$STAMP.pdf;type=application/pdf")"
+check "the test document is removed" 200 "$(code -X DELETE "$BASE/api/documents/$DOCID" -H "$AUTH")"
+check "the list is back to where it started" "$BEFORE" "$(code "$BASE/api/documents" -H "$AUTH" >/dev/null; jqv .count)"
+rm -f "$DOCFILE" "/tmp/wasel-bad-$STAMP.pdf"
+
 echo "== rate limiting (runs last: it locks this address out) =="
 THROTTLE="throttle-$STAMP@wasel.local"
 code -X POST "$BASE/api/auth/users" -H "$AUTH" -H 'Content-Type: application/json' \
