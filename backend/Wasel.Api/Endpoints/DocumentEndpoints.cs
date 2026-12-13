@@ -15,9 +15,13 @@ public static class DocumentEndpoints
 {
     public sealed record SearchHit(long DocumentId, string FileName, int PageNumber, string Content, double Score, bool Semantic);
 
+    /// <summary>How many passages were skipped because their embeddings came from another model.</summary>
+    public static int LastSkippedForModel { get; private set; }
+    public static string LastEmbeddingModel { get; private set; } = EmbeddingClient.DefaultModel;
+
     public static void MapDocumentEndpoints(this WebApplication app)
     {
-        app.MapGet("/api/documents", async (HttpContext http, WaselDbContext db) =>
+        app.MapGet("/api/documents", async (HttpContext http, WaselDbContext db, LanguageModelOptions options) =>
         {
             var tenant = TenantContext.FromClaims(http.User);
             if (tenant is null) return Results.Unauthorized();
@@ -45,6 +49,8 @@ public static class DocumentEndpoints
             {
                 count = documents.Count,
                 semanticSearch = embedded > 0,
+                embeddingModel = EmbeddingClient.ModelFor(options),
+                embeddingDimensions = EmbeddingClient.Dimensions,
                 documents
             });
         }).RequireAuthorization("WaselUser");
@@ -149,6 +155,11 @@ public static class DocumentEndpoints
         var embedder = new EmbeddingClient(options);
         var queryVectors = embedder.IsConfigured ? await embedder.EmbedAsync(new[] { question }, ct) : new List<double[]>();
         var semantic = queryVectors.Count == 1 && queryVectors[0].Length > 0;
+        var currentModel = embedder.Model;
+        // A document embedded by a different model is never scored against this query vector: its
+        // numbers mean something else. Those passages are still searched by keyword and counted, so
+        // the answer can say that part of the corpus is on an older embedding.
+        var skippedForModel = 0;
 
         var terms = question.ToLowerInvariant()
             .Split(new[] { ' ', '\n', '\r', '\t', ',', '.', '?', '!', '،', '؛', ':', ';' }, StringSplitOptions.RemoveEmptyEntries)
@@ -160,7 +171,11 @@ public static class DocumentEndpoints
         foreach (var chunk in chunks)
         {
             double score;
-            if (semantic && chunk.Embedding.Length == queryVectors[0].Length)
+            var sameModel = semantic
+                            && chunk.Embedding.Length == queryVectors[0].Length
+                            && string.Equals(chunk.Document?.EmbeddingModel, currentModel, StringComparison.OrdinalIgnoreCase);
+            if (semantic && !sameModel && chunk.Embedding.Length > 0) skippedForModel++;
+            if (sameModel)
                 score = Cosine(queryVectors[0], chunk.Embedding);
             else
             {
@@ -171,6 +186,8 @@ public static class DocumentEndpoints
             hits.Add(new SearchHit(chunk.SupplierDocumentId, chunk.Document?.FileName ?? "document", chunk.PageNumber, chunk.Content, score, semantic));
         }
 
+        LastSkippedForModel = skippedForModel;
+        LastEmbeddingModel = currentModel;
         return hits.OrderByDescending(h => h.Score).Take(take).ToList();
     }
 
