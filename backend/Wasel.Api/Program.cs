@@ -112,6 +112,12 @@ assistantOptions.ApiKey ??= Environment.GetEnvironmentVariable("WASEL_LLM_API_KE
 assistantOptions.BaseUrl ??= Environment.GetEnvironmentVariable("WASEL_LLM_BASE_URL");
 assistantOptions.Model ??= Environment.GetEnvironmentVariable("WASEL_LLM_MODEL");
 assistantOptions.ThinkingLevel ??= Environment.GetEnvironmentVariable("WASEL_LLM_THINKING");
+
+// Flash is the right default here: the backend does all the arithmetic in SQL and the model only
+// picks which tool to call and explains the figures it is handed, so a larger model buys nothing
+// and costs more. Override with WASEL_LLM_MODEL when a different model is genuinely wanted.
+if (string.IsNullOrWhiteSpace(assistantOptions.Model))
+    assistantOptions.Model = "gemini-2.5-flash";
 builder.Services.AddSingleton(assistantOptions);
 builder.Services.AddHttpClient<LanguageModelClient>((sp, client) =>
 {
