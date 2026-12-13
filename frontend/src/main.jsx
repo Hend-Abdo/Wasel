@@ -185,6 +185,7 @@ function Sidebar({ page, setPage, mobileOpen, setMobileOpen, alerts, session, on
     { id: 'slow', label: 'Slow moving', icon: Clock3 },
     { id: 'excess', label: 'Excess stock', icon: Package },
     ...(canImport ? [{ id: 'import', label: 'Import', icon: Upload }] : []),
+    ...(canImport ? [{ id: 'documents', label: 'Documents', icon: FileCheck2 }] : []),
   ];
   return <aside className={`sidebar ${mobileOpen ? 'open' : ''}`}>
     <div className="brand"><div className="brand-mark"><Boxes size={22} /></div><div><b>Wasel</b><small>WASEL INTELLIGENCE</small></div><button className="close-mobile" onClick={() => setMobileOpen(false)}><X /></button></div>
@@ -820,6 +821,91 @@ function TeamPage({ token, onUnauthorized, session }) {
   </>;
 }
 
+// ---------------------------------------------------------------- documents
+function DocumentsPage({ token, onUnauthorized }) {
+  const [state, setState] = useState({ loading: true, error: null, documents: [], semanticSearch: false });
+  const [file, setFile] = useState(null);
+  const [sample, setSample] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState(null);
+
+  const load = useCallback(async () => {
+    setState(s => ({ ...s, loading: true, error: null }));
+    try {
+      const data = await api('/api/documents', { token });
+      setState({ loading: false, error: null, documents: data.documents || [], semanticSearch: !!data.semanticSearch });
+    } catch (error) {
+      if (error.status === 401) onUnauthorized();
+      setState({ loading: false, error: error.message, documents: [], semanticSearch: false });
+    }
+  }, [token, onUnauthorized]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const upload = async () => {
+    if (!file) return;
+    setBusy(true); setNotice(null);
+    try {
+      const body = new FormData();
+      body.append('file', file);
+      if (sample) body.append('sample', 'true');
+      const result = await api('/api/documents', { token, method: 'POST', form: body });
+      setNotice({ ok: true, text: `${result.fileName}: ${result.chunks} passage(s) from ${result.pages} page(s). ${result.note}` });
+      setFile(null);
+      await load();
+    } catch (error) {
+      if (error.status === 401) onUnauthorized();
+      setNotice({ ok: false, text: error.message });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async (doc) => {
+    if (!window.confirm(`Remove ${doc.fileName}? The assistant will stop quoting it.`)) return;
+    try {
+      await api(`/api/documents/${doc.supplierDocumentId}`, { token, method: 'DELETE' });
+      await load();
+    } catch (error) {
+      if (error.status === 401) onUnauthorized();
+      setNotice({ ok: false, text: error.message });
+    }
+  };
+
+  return <>
+    <div className="welcome-row"><div><div className="eyebrow"><span className="live-dot" /> What the assistant may read</div><h2>Documents</h2><p>Supplier price lists and contracts. The assistant quotes them with the file name and page, and never uses them for stock figures.</p></div></div>
+    <section className="panel" style={{ marginBottom: '14px' }}>
+      <div className="panel-head"><div><h3>Add a document</h3><p>PDF, text, markdown or csv, up to 8 MB. Scanned PDFs have no text to read.</p></div></div>
+      <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+        <label className="secondary-btn" style={{ display: 'inline-flex', alignItems: 'center', gap: '7px', cursor: 'pointer' }}>
+          <Upload size={15} /> {file ? file.name : 'Choose a file'}
+          <input type="file" style={{ display: 'none' }} accept=".pdf,.txt,.md,.csv,application/pdf,text/plain" onChange={e => setFile(e.target.files?.[0] || null)} />
+        </label>
+        <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: '#64748b' }}>
+          <input type="checkbox" checked={sample} onChange={e => setSample(e.target.checked)} /> Mark as a sample document
+        </label>
+        <button className="primary-btn" disabled={!file || busy} onClick={upload}>{busy ? 'Reading…' : 'Upload'}</button>
+      </div>
+      {notice && <p className={notice.ok ? 'ask-hint' : 'ask-error'} style={{ margin: '10px 0 0' }}>{notice.ok ? null : <AlertCircle size={15} />} {notice.text}</p>}
+    </section>
+    <section className="panel full-panel">
+      <div className="panel-head"><div><h3>Uploaded documents</h3><p>{state.documents.length} file(s). Search mode: {state.semanticSearch ? 'by meaning (embeddings)' : 'by keyword (no model key)'}.</p></div><button className="secondary-btn" onClick={load}><RefreshCw size={15} /> Refresh</button></div>
+      {state.error && <p className="ask-error" style={{ margin: '0 0 12px' }}><AlertCircle size={15} /> {state.error}</p>}
+      {state.loading && !state.documents.length && <p style={{ color: '#64748b' }}>Reading…</p>}
+      {!state.loading && !state.documents.length && !state.error && <p style={{ color: '#64748b' }}>No documents yet. Upload a price list or a contract and ask the assistant about it.</p>}
+      {state.documents.length > 0 && <div className="table-wrap"><table><thead><tr><th>File</th><th>Pages</th><th>Passages</th><th>Uploaded</th><th></th></tr></thead><tbody>
+        {state.documents.map(d => <tr key={d.supplierDocumentId}>
+          <td><div className="product-cell"><div className="product-thumb"><FileCheck2 size={17} /></div><div><b>{d.fileName}</b><small>{d.isSample ? 'sample document' : d.contentType}</small></div></div></td>
+          <td>{d.pageCount}</td>
+          <td>{d.chunkCount}</td>
+          <td>{d.uploadedAt ? day(d.uploadedAt) : '—'}</td>
+          <td style={{ textAlign: 'right' }}><button className="text-btn" style={{ color: '#b4553f' }} onClick={() => remove(d)}>Remove</button></td>
+        </tr>)}
+      </tbody></table></div>}
+    </section>
+  </>;
+}
+
 // ---------------------------------------------------------------- audit log
 function AuditPage({ token, onUnauthorized }) {
   const [state, setState] = useState({ loading: true, error: null, entries: [], actions: [], count: 0 });
@@ -881,7 +967,7 @@ function App() {
 
   const asOf = day(health?.asOfDate) || '—';
   const canManage = ['Owner', 'OperationsManager', 'WarehouseManager'].includes(session?.user?.role);
-  const titles = { overview: 'Overview', inventory: 'Inventory', warehouses: 'Warehouses', team: 'Team', audit: 'Audit log', orders: 'Replenishment', slow: 'Slow moving', excess: 'Excess stock', import: 'Import data', insights: 'Wasel AI Assistant' };
+  const titles = { overview: 'Overview', inventory: 'Inventory', warehouses: 'Warehouses', team: 'Team', audit: 'Audit log', documents: 'Documents', orders: 'Replenishment', slow: 'Slow moving', excess: 'Excess stock', import: 'Import data', insights: 'Wasel AI Assistant' };
 
   const totals = useMemo(() => {
     const warehouses = health?.warehouses || [];
@@ -920,7 +1006,7 @@ function App() {
   if (!session) return <Login onSignedIn={(s) => { setSession(s); setPage('overview'); }} />;
 
   const Overview = () => <StatusBlock loading={loading} error={error} onRetry={reload}>
-    <div className="welcome-row"><div><div className="eyebrow"><span className="live-dot" /> Live from PostgreSQL <span className="sample-tag">Snapshot {asOf}</span></div><h2>Good morning, {(session.user?.displayName || 'there').split(' ')[0]}</h2><p>Stock as of {asOf}, with sales from the last {DAYS} days.</p></div><div className="period-select"><BarChart3 size={16} /><span style={{ padding: '6px 4px' }}>{totals.warehouses} warehouses</span></div></div>
+    <div className="welcome-row"><div><div className="eyebrow"><span className="live-dot" /> Live from PostgreSQL <span className="sample-tag">Snapshot {asOf}</span></div><h2>Good morning, {(session.user?.displayName || session.user?.email?.split('@')[0] || session.user?.role || 'there').split(' ')[0]}</h2><p>Stock as of {asOf}, with sales from the last {DAYS} days.</p></div><div className="period-select"><BarChart3 size={16} /><span style={{ padding: '6px 4px' }}>{totals.warehouses} warehouses</span></div></div>
     <div className="metrics-grid">
       <Metric label="Stock on hand" value={num(totals.units)} note={`${num(totals.warehouses)} warehouses`} sub="units" icon={Warehouse} />
       <Metric label="Inventory value" value={money(totals.value)} note={`${num(totals.belowMin)} below minimum`} sub="at cost" icon={TrendingUp} />
@@ -974,6 +1060,7 @@ function App() {
     : page === 'warehouses' ? <WarehousesPage token={token} onUnauthorized={onUnauthorized} canManage={canManage} />
     : page === 'team' ? <TeamPage token={token} onUnauthorized={onUnauthorized} session={session} />
     : page === 'audit' ? <AuditPage token={token} onUnauthorized={onUnauthorized} />
+    : page === 'documents' ? <DocumentsPage token={token} onUnauthorized={onUnauthorized} />
     : page === 'orders' ? <Orders />
     : page === 'slow' ? <SlowMoving />
     : page === 'excess' ? <ExcessStock />
