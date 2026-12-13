@@ -151,6 +151,7 @@ public class WaselDbContext : DbContext
             e.HasKey(x => x.SupplierDocumentId);
             e.Property(x => x.FileName).HasMaxLength(260).IsRequired();
             e.Property(x => x.ContentType).HasMaxLength(120).IsRequired();
+            e.Property(x => x.EmbeddingModel).HasMaxLength(60);
             e.HasIndex(x => new { x.CompanyId, x.UploadedAt });
             e.HasOne(x => x.Company).WithMany().HasForeignKey(x => x.CompanyId).OnDelete(DeleteBehavior.Cascade);
             e.HasQueryFilter(x => TenantCompanyId == 0 || x.CompanyId == TenantCompanyId);
