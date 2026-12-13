@@ -993,6 +993,10 @@ namespace Wasel.Api.Migrations
                         .HasMaxLength(120)
                         .HasColumnType("character varying(120)");
 
+                    b.Property<string>("EmbeddingModel")
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)");
+
                     b.Property<string>("FileName")
                         .IsRequired()
                         .HasMaxLength(260)
