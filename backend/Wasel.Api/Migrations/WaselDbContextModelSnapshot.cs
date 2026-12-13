@@ -214,6 +214,43 @@ namespace Wasel.Api.Migrations
                     b.ToTable("CompanyUser", (string)null);
                 });
 
+            modelBuilder.Entity("Wasel.Api.Domain.DocumentChunk", b =>
+                {
+                    b.Property<long>("DocumentChunkId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("DocumentChunkId"));
+
+                    b.Property<int>("ChunkIndex")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("CompanyId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Content")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<double[]>("Embedding")
+                        .IsRequired()
+                        .HasColumnType("double precision[]");
+
+                    b.Property<int>("PageNumber")
+                        .HasColumnType("integer");
+
+                    b.Property<long>("SupplierDocumentId")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("DocumentChunkId");
+
+                    b.HasIndex("SupplierDocumentId");
+
+                    b.HasIndex("CompanyId", "SupplierDocumentId");
+
+                    b.ToTable("DocumentChunk", (string)null);
+                });
+
             modelBuilder.Entity("Wasel.Api.Domain.ImportBatch", b =>
                 {
                     b.Property<long>("ImportBatchId")
@@ -934,6 +971,55 @@ namespace Wasel.Api.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Wasel.Api.Domain.SupplierDocument", b =>
+                {
+                    b.Property<long>("SupplierDocumentId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("SupplierDocumentId"));
+
+                    b.Property<int>("CharacterCount")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("ChunkCount")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("CompanyId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ContentType")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
+                    b.Property<string>("FileName")
+                        .IsRequired()
+                        .HasMaxLength(260)
+                        .HasColumnType("character varying(260)");
+
+                    b.Property<long>("FileSizeBytes")
+                        .HasColumnType("bigint");
+
+                    b.Property<bool>("IsSample")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("PageCount")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("UploadedAt")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<int>("UploadedByUserId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("SupplierDocumentId");
+
+                    b.HasIndex("CompanyId", "UploadedAt");
+
+                    b.ToTable("SupplierDocument", (string)null);
+                });
+
             modelBuilder.Entity("Wasel.Api.Domain.Warehouse", b =>
                 {
                     b.Property<int>("WarehouseId")
@@ -993,6 +1079,17 @@ namespace Wasel.Api.Migrations
                     b.Navigation("Company");
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("Wasel.Api.Domain.DocumentChunk", b =>
+                {
+                    b.HasOne("Wasel.Api.Domain.SupplierDocument", "Document")
+                        .WithMany()
+                        .HasForeignKey("SupplierDocumentId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Document");
                 });
 
             modelBuilder.Entity("Wasel.Api.Domain.ImportBatch", b =>
@@ -1185,6 +1282,17 @@ namespace Wasel.Api.Migrations
                     b.Navigation("Product");
 
                     b.Navigation("Warehouse");
+                });
+
+            modelBuilder.Entity("Wasel.Api.Domain.SupplierDocument", b =>
+                {
+                    b.HasOne("Wasel.Api.Domain.Company", "Company")
+                        .WithMany()
+                        .HasForeignKey("CompanyId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Company");
                 });
 
             modelBuilder.Entity("Wasel.Api.Domain.Warehouse", b =>
