@@ -377,7 +377,11 @@ public sealed class AssistantService
         var semantic = hits[0].Semantic;
         var facts = hits.Select(h => $"{h.FileName}, page {h.PageNumber}: {Trim(h.Content)}").ToList();
         var lines = string.Join("\n", hits.Select(h => $"- {h.FileName}, page {h.PageNumber}: {Trim(h.Content)}"));
-        var answerText = $"From the uploaded documents ({hits.Count} passage(s), {(semantic ? "searched by meaning" : "searched by keyword")}):\n{lines}";
+        var skipped = DocumentEndpoints.LastSkippedForModel;
+        var mode = semantic ? "searched by meaning" : "searched by keyword";
+        if (skipped > 0)
+            mode += $"; {skipped} passage(s) were embedded by a different model and were searched by keyword instead";
+        var answerText = $"From the uploaded documents ({hits.Count} passage(s), {mode}):\n{lines}";
         return new AssistantAnswer(question, "search_documents", new[] { "search_documents" }, answerText, facts,
             new { semantic, hits = hits.Select(h => new { h.FileName, h.PageNumber, h.Content, h.Score }) },
             "document text (retrieved)", ModelDescription, false, "rules", Array.Empty<string>());
