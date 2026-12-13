@@ -152,6 +152,13 @@ check "reactivating hands back a one-time code" "true" "$(code -X POST "$BASE/ap
 check "the owner can remove a test member" 200 "$(code -X DELETE "$BASE/api/auth/users/$NEWID" -H "$AUTH")"
 check "a removed member cannot sign in" 403 "$(code -X POST "$BASE/api/auth/login" -H 'Content-Type: application/json' -d "{\"email\":\"$NEWMAIL\",\"password\":\"MemberPass!2026\"}")"
 
+
+echo "== audit log =="
+check "the owner can read the audit log" 200 "$(code "$BASE/api/audit?take=20" -H "$AUTH")"
+check "the log lists known actions" "true" "$(code "$BASE/api/audit" -H "$AUTH" >/dev/null; jqv '[.actions[] | select(.=="password.reset.issued")] | length > 0')"
+check "the log can be filtered by action" "true" "$(code "$BASE/api/audit?eventType=password.reset.issued" -H "$AUTH" >/dev/null; jqv '[.entries[].eventType] | unique == ["password.reset.issued"]')"
+check "a sales supervisor cannot read the audit log" 403 "$(code "$BASE/api/audit" -H "$SUPAUTH")"
+
 echo "== tenant isolation =="
 OTHER="tenant$STAMP@other.example"
 code -X POST "$BASE/api/auth/register" -H 'Content-Type: application/json' \
@@ -164,6 +171,34 @@ check "second company cannot read the first company's product" 404 "$(code "$BAS
 check "second company sees no imports" 0 "$(code "$BASE/api/imports" -H "$OAUTH" >/dev/null; jqv 'length')"
 check "second company cannot read the first company's import batch" 404 "$(code "$BASE/api/imports/$BATCH" -H "$OAUTH")"
 check "second company's excess report is empty" 0 "$(code "$BASE/api/excess-stock" -H "$OAUTH" >/dev/null; jqv '.pairsOverTarget')"
+
+
+echo "== rate limiting (runs last: it locks this address out) =="
+THROTTLE="throttle-$STAMP@wasel.local"
+code -X POST "$BASE/api/auth/users" -H "$AUTH" -H 'Content-Type: application/json' \
+  -d "{\"email\":\"$THROTTLE\",\"displayName\":\"Throttle Test\",\"password\":\"Throttle!2026\",\"role\":\"SalesSupervisor\"}" >/dev/null
+TID=$(jqv .userId)
+WRONG=0
+for i in 1 2 3 4 5 6 7; do
+  WRONG=$(code -X POST "$BASE/api/auth/login" -H 'Content-Type: application/json' -d "{\"email\":\"$THROTTLE\",\"password\":\"WrongPass!$i\"}")
+done
+check "a burst of wrong passwords is locked out" 423 "$WRONG"
+check "the locked account refuses the right password too" 423 "$(code -X POST "$BASE/api/auth/login" -H 'Content-Type: application/json' -d "{\"email\":\"$THROTTLE\",\"password\":\"Throttle!2026\"}")"
+check "another account is unaffected by that lockout" 200 "$(code -X POST "$BASE/api/auth/login" -H 'Content-Type: application/json' -d "{\"email\":\"owner@wasel.local\",\"password\":\"$PASSWORD\"}")"
+check "the lockout is recorded in the audit log" "true" "$(code "$BASE/api/audit?eventType=auth.lockout" -H "$AUTH" >/dev/null; jqv '.count > 0')"
+# keep pushing until the address itself is stopped
+ADDR=0
+for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+  ADDR=$(code -X POST "$BASE/api/auth/login" -H 'Content-Type: application/json' -d "{\"email\":\"nobody-$i@wasel.local\",\"password\":\"WrongPass!$i\"}")
+  [ "$ADDR" = "429" ] && break
+done
+check "a burst across many accounts is throttled by address" 429 "$ADDR"
+if [ -n "${WASEL_LOCKOUT_WAIT_SECONDS:-}" ]; then
+  echo "   waiting ${WASEL_LOCKOUT_WAIT_SECONDS}s for the lockout to expire"
+  sleep "$WASEL_LOCKOUT_WAIT_SECONDS"
+  check "the right password works once the lockout expires" 200 "$(code -X POST "$BASE/api/auth/login" -H 'Content-Type: application/json' -d "{\"email\":\"$THROTTLE\",\"password\":\"Throttle!2026\"}")"
+  check "the throttle row can be cleared afterwards" 200 "$(code -X DELETE "$BASE/api/auth/users/$TID" -H "$AUTH")"
+fi
 
 # The supervisor this run created is removed again, so repeated runs do not pile up team members.
 if [ -n "${SUPID:-}" ] && [ -n "${AUTH:-}" ]; then
