@@ -908,32 +908,40 @@ function DocumentsPage({ token, onUnauthorized }) {
 
 // ---------------------------------------------------------------- audit log
 function AuditPage({ token, onUnauthorized }) {
-  const [state, setState] = useState({ loading: true, error: null, entries: [], actions: [], count: 0 });
+  const PAGE = 50;
+  const [state, setState] = useState({ loading: true, error: null, entries: [], actions: [], total: 0, skip: 0 });
   const [filter, setFilter] = useState('');
 
-  const load = useCallback(async () => {
-    setState(s => ({ ...s, loading: true, error: null }));
+  const load = useCallback(async (skip = 0) => {
+    setState(s => ({ ...s, loading: true, error: null, skip }));
     try {
-      const data = await api(`/api/audit${filter ? `?eventType=${encodeURIComponent(filter)}` : ''}`, { token });
-      setState({ loading: false, error: null, entries: data.entries || [], actions: data.actions || [], count: data.count || 0 });
+      const params = new URLSearchParams({ take: String(PAGE), skip: String(skip) });
+      if (filter) params.set('eventType', filter);
+      const data = await api(`/api/audit?${params.toString()}`, { token });
+      setState({ loading: false, error: null, entries: data.entries || [], actions: data.actions || [], total: data.total || 0, skip });
     } catch (error) {
       if (error.status === 401) onUnauthorized();
-      setState({ loading: false, error: error.message, entries: [], actions: [], count: 0 });
+      setState({ loading: false, error: error.message, entries: [], actions: [], total: 0, skip });
     }
   }, [token, filter, onUnauthorized]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { load(0); }, [load]);
+
+  const first = state.total === 0 ? 0 : state.skip + 1;
+  const last = state.skip + state.entries.length;
+  const canGoNewer = state.skip > 0;
+  const canGoOlder = last < state.total;
 
   return <>
     <div className="welcome-row"><div><div className="eyebrow"><span className="live-dot" /> Who changed what</div><h2>Audit log</h2><p>Every write the app records, newest first. Read-only.</p></div></div>
     <section className="panel full-panel">
-      <div className="panel-head"><div><h3>Recent entries</h3><p>{state.count} shown</p></div>
+      <div className="panel-head"><div><h3>Recorded actions</h3><p>{state.total === 0 ? 'Nothing recorded yet' : `Showing ${first}–${last} of ${state.total}`}{filter ? ` · ${filter}` : ''}</p></div>
         <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
           <select value={filter} onChange={e => setFilter(e.target.value)} style={{ fontSize: '12px', padding: '6px 8px' }}>
             <option value="">All actions</option>
             {state.actions.map(a => <option key={a} value={a}>{a}</option>)}
           </select>
-          <button className="secondary-btn" onClick={load}><RefreshCw size={15} /> Refresh</button>
+          <button className="secondary-btn" onClick={() => load(state.skip)}><RefreshCw size={15} /> Refresh</button>
         </div></div>
       {state.error && <p className="ask-error" style={{ margin: '0 0 12px' }}><AlertCircle size={15} /> {state.error}</p>}
       {state.loading && !state.entries.length && <p style={{ color: '#64748b' }}>Reading the log…</p>}
@@ -947,6 +955,10 @@ function AuditPage({ token, onUnauthorized }) {
         </tr>)}
       </tbody></table></div>}
       {!state.loading && !state.entries.length && !state.error && <p style={{ color: '#64748b' }}>Nothing recorded yet.</p>}
+      {state.total > 0 && <div style={{ display: 'flex', gap: '8px', alignItems: 'center', justifyContent: 'flex-end', marginTop: '14px' }}>
+        <button className="secondary-btn" disabled={!canGoNewer || state.loading} onClick={() => load(Math.max(0, state.skip - PAGE))}>Newer</button>
+        <button className="secondary-btn" disabled={!canGoOlder || state.loading} onClick={() => load(state.skip + PAGE)}>Older</button>
+      </div>}
     </section>
   </>;
 }
