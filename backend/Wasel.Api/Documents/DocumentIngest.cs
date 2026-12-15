@@ -145,9 +145,10 @@ public sealed class DocumentIngest
             ? await embedder.EmbedAsync(chunks.Select(c => c.Content).ToList(), ct)
             : new List<double[]>();
 
+        var saved = new List<DocumentChunk>(chunks.Count);
         for (var i = 0; i < chunks.Count; i++)
         {
-            _db.DocumentChunks.Add(new DocumentChunk
+            var chunk = new DocumentChunk
             {
                 CompanyId = companyId,
                 SupplierDocumentId = document.SupplierDocumentId,
@@ -155,9 +156,22 @@ public sealed class DocumentIngest
                 PageNumber = chunks[i].Page,
                 Content = chunks[i].Content,
                 Embedding = embedded && i < vectors.Count ? vectors[i] : Array.Empty<double>()
-            });
+            };
+            _db.DocumentChunks.Add(chunk);
+            saved.Add(chunk);
         }
         await _db.SaveChangesAsync(ct);
+
+        // The array column is the record. When the operator has enabled pgvector, the same vectors are
+        // copied into the optional vector column so retrieval can ask the database for nearest passages.
+        // A failure there leaves the document indexed by array, which is why it cannot fail the upload.
+        if (embedded && vectors.Count > 0)
+        {
+            var index = await PgVectorIndex.DetectAsync(_db, ct);
+            if (index.Enabled)
+                await index.WriteAsync(_db, saved.Select((c, i) => (c.DocumentChunkId, i < vectors.Count ? vectors[i] : Array.Empty<double>())).ToList(), ct);
+        }
+
         return new Result(true, null, document.SupplierDocumentId, chunks.Count, pageCount, embedded);
     }
 }
