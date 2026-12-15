@@ -379,6 +379,8 @@ public sealed class AssistantService
         var lines = string.Join("\n", hits.Select(h => $"- {h.FileName}, page {h.PageNumber}: {Trim(h.Content)}"));
         var skipped = DocumentEndpoints.LastSkippedForModel;
         var mode = semantic ? "searched by meaning" : "searched by keyword";
+        if (string.Equals(DocumentEndpoints.LastSearchBackend, "pgvector", StringComparison.Ordinal))
+            mode += " through the vector index";
         if (skipped > 0)
             mode += $"; {skipped} passage(s) were embedded by a different model and were searched by keyword instead";
         var answerText = $"From the uploaded documents ({hits.Count} passage(s), {mode}):\n{lines}";
@@ -437,14 +439,17 @@ public static class AssistantRouter
     public static string Choose(string question)
     {
         var text = (question ?? string.Empty).ToLowerInvariant();
+        // Arabic questions are matched in the folded spelling (no diacritics, one alef, ta marbuta as
+        // ha), so "أسعار" and "اسعار" reach the document tool the same way.
+        var folded = Wasel.Api.Documents.TextSearch.Normalize(text);
         var wantsRisk = Contains(text, "run out", "stockout", "stock out", "risk", "critical", "نفاد", "ناقص", "تخلص", "هتخلص");
         var wantsOrder = Contains(text, "order", "replenish", "buy", "purchase", "أطلب", "اطلب", "طلب", "أشتري", "اشتري");
         var wantsValue = Contains(text, "value", "worth", "units", "on hand", "health", "مخزون", "قيمة");
         var wantsExcess = Contains(text, "excess", "overstock", "surplus", "too much", "زائد", "فائض", "زيادة");
         var wantsSlow = Contains(text, "slow", "dead", "not moving", "stale", "old stock", "بطيء", "بطيئة", "راكد", "راكدة");
 
-        var wantsDocument = Contains(text, "document", "contract", "price list", "pricelist", "agreement", "supplier letter",
-            "عقد", "العقد", "قائمة أسعار", "قائمة الاسعار", "مستند", "مستندات", "ورقة", "اتفاقية");
+        var wantsDocument = Contains(text, "document", "contract", "price list", "pricelist", "agreement", "supplier letter")
+            || Contains(folded, "عقد", "قائمه اسعار", "اسعار", "مستند", "ورقه", "اتفاقيه", "غرامه", "توريد", "شروط", "بنود", "ملحق");
         if (wantsDocument) return "search_documents";
         if (wantsExcess) return "excess_stock";
         if (wantsSlow) return "slow_moving";
