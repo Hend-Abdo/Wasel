@@ -330,9 +330,11 @@ Two rules hold by construction, not by prompt wording:
 
 A question that needs both calls both tools and keeps the two sources separate in the answer.
 
-**How search works.** Chunks of about 1,200 characters are stored in PostgreSQL with their page number. When `WASEL_LLM_API_KEY` is set, each chunk also gets an embedding from Gemini's `text-embedding-004` and a question is ranked by cosine similarity; without a key the search falls back to keyword overlap, so the feature works either way. Embeddings are stored as a `double precision[]` column and similarity is computed in the API.
+**How search works.** Chunks of about 1,200 characters are stored in PostgreSQL with their page number. When `WASEL_LLM_API_KEY` is set, each chunk also gets an embedding from Gemini's `gemini-embedding-001` (3,072 dimensions) and a question is ranked by cosine similarity, nudged towards a passage that contains the exact words asked about; without a key the search ranks by keyword alone, so the feature works either way. Embeddings are stored as a `double precision[]` column and similarity is computed in the API, unless the optional vector index below is enabled.
 
-**Why not pgvector.** The official `postgres:16` image does not ship the `vector` extension, so requiring it would break a fresh clone on a machine that has Docker and nothing else. At the scale of a demo - a few hundred chunks - an approximate index buys nothing and adds a setup step and a failure mode. If the document set ever grows past tens of thousands of chunks, the upgrade path is to switch the image to `pgvector/pgvector:pg16`, enable the extension and add an HNSW index on the embedding column; nothing in the API's contract changes.
+**Keyword matching, in Arabic and English.** Words are compared after folding the spelling differences that mean the same thing: Arabic diacritics and tatweel are dropped, the alef and ya variants collapse to one letter, a ta marbuta matches a ha, a leading `ال` is ignored, Arabic-Indic digits become 0-9, and case and punctuation do not matter. A word that carries no subject never scores, a rare word counts for more than a common one, and an exact phrase gets a small bonus. At most two passages from the same page are quoted while other pages still have answers, so one dense page cannot fill the whole reply.
+
+**The optional vector index (pgvector).** Nothing requires it. The migrations store embeddings as an ordinary array and the API compares them, which runs on any PostgreSQL 16 with no extension at all - that is the path the demo laptop takes. If you want the database to pick the nearest passages instead, install the extension and run `scripts/enable-pgvector.sql` once; it adds a `vector(3072)` column to `DocumentChunk`. The API checks at runtime and reports what it found on `GET /api/documents` under `vectorIndex`; with no extension, or with the column missing, it takes the array path and says why in `vectorIndex.detail`. `WASEL_PGVECTOR=off` forces the array path even when the column is there. No index is created on the column on purpose: pgvector's HNSW index stops at 2,000 dimensions, so at 3,072 the query is an exact scan, which is fast at this scale. If the corpus ever grows past a few hundred thousand passages, add a `halfvec(3072)` column with an HNSW index; the API's contract does not change.
 
 ### Password resets
 
@@ -342,7 +344,7 @@ If you later wire up a mail provider, the endpoint to replace is `POST /api/auth
 
 ### Test it
 
-`scripts/verify-api.sh` runs 103 checks against a running API and a seeded database, including the document upload and the assistant's document tool. It is idempotent: it removes the people and documents it creates, so repeated runs do not pile up rows. One trap: the sign-in lockout is stored in the database, so if you run it in a tight loop the owner stays locked for the configured window. Give it a fresh window, or clear `FailedLoginCount` and `LockoutEndAt` on the owner row.
+`scripts/verify-api.sh` runs 120 checks against a running API and a seeded database, including the document upload, the assistant's document tool and Arabic document questions. It is idempotent: it removes the people and documents it creates, so repeated runs do not pile up rows. One trap: the sign-in lockout is stored in the database, so if you run it in a tight loop the owner stays locked for the configured window. Give it a fresh window, or clear `FailedLoginCount` and `LockoutEndAt` on the owner row.
 
 
 ```bash
