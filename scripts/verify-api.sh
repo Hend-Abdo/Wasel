@@ -202,6 +202,30 @@ check "the test document is removed" 200 "$(code -X DELETE "$BASE/api/documents/
 check "the list is back to where it started" "$BEFORE" "$(code "$BASE/api/documents" -H "$AUTH" >/dev/null; jqv .count)"
 rm -f "$DOCFILE" "/tmp/wasel-bad-$STAMP.pdf"
 
+echo "== the optional vector index stays out of the way when it is not installed =="
+# On a plain PostgreSQL this must be false. Set WASEL_EXPECT_VECTOR=true when running against a
+# database where scripts/enable-pgvector.sql has been applied, to assert the other state.
+VECTOR_EXPECT="${WASEL_EXPECT_VECTOR:-false}"
+check "the document list reports the vector index state honestly" "$VECTOR_EXPECT" "$(code "$BASE/api/documents" -H "$AUTH" >/dev/null; jqv '.vectorIndex.enabled')"
+check "and says why in plain words" "true" "$(code "$BASE/api/documents" -H "$AUTH" >/dev/null; jqv '.vectorIndex.detail | length > 10')"
+
+echo "== Arabic document questions (keyword path, no model key) =="
+ARFILE="/tmp/wasel-ar-$STAMP.txt"
+printf '%s\n' \
+  'قائمة أسعار المورد: الأرز ٥ كيلو بسعر ٣٢٠ جنيه للكرتونة. مدة التوريد سبعة أيام.' \
+  'الغرامة على التأخير: ٢٥٠٠ جنيه عن كل أسبوع تأخير في التوريد.' > "$ARFILE"
+check "an Arabic document uploads" 200 "$(code -X POST "$BASE/api/documents" -H "$AUTH" -F "file=@$ARFILE;type=text/plain" -F "sample=true")"
+ARDOC=$(jqv .documentId)
+ARQ='{"question":"كام غرامة التاخير في التوريد؟"}'
+check "an Arabic question reaches the document tool" "search_documents" "$(code -X POST "$BASE/api/assistant/ask" -H "$AUTH" -H 'Content-Type: application/json' -d "$ARQ" >/dev/null; jqv .tool)"
+check "and is answered from the Arabic document" "true" "$(code -X POST "$BASE/api/assistant/ask" -H "$AUTH" -H 'Content-Type: application/json' -d "$ARQ" >/dev/null; jqv '.answer | test("wasel-ar-"; "i")')"
+check "the penalty page is quoted, not the price page" "true" "$(code -X POST "$BASE/api/assistant/ask" -H "$AUTH" -H 'Content-Type: application/json' -d "$ARQ" >/dev/null; jqv '.answer | test("غرامة"; "i")')"
+check "a question written with a bare alef still finds the hamza spelling" "true" "$(code -X POST "$BASE/api/assistant/ask" -H "$AUTH" -H 'Content-Type: application/json' -d '{"question":"سعر الارز في قائمة الاسعار؟"}' >/dev/null; jqv '.answer | test("wasel-ar-"; "i")')"
+check "a question no document answers says so instead of guessing" "true" "$(code -X POST "$BASE/api/assistant/ask" -H "$AUTH" -H 'Content-Type: application/json' -d '{"question":"ايه شروط استيراد المانجو المجفف من الفلبين؟"}' >/dev/null; jqv '.answer | test("No passage"; "i")')"
+check "an Arabic inventory question still answers from SQL" "stock_health" "$(code -X POST "$BASE/api/assistant/ask" -H "$AUTH" -H 'Content-Type: application/json' -d '{"question":"ايه قيمة المخزون؟"}' >/dev/null; jqv .tool)"
+check "the Arabic document is removed" 200 "$(code -X DELETE "$BASE/api/documents/$ARDOC" -H "$AUTH")"
+rm -f "$ARFILE"
+
 echo "== rate limiting (runs last: it locks this address out) =="
 THROTTLE="throttle-$STAMP@wasel.local"
 code -X POST "$BASE/api/auth/users" -H "$AUTH" -H 'Content-Type: application/json' \
