@@ -36,6 +36,15 @@ public class AssistantRouterTests
         => Assert.Equal(expected, AssistantRouter.Choose(question));
 
     [Theory]
+    [InlineData("كام غرامة التأخير في التوريد؟", "search_documents")]
+    [InlineData("إيه شروط الاستبدال؟", "search_documents")]
+    [InlineData("بند الغرامة في الاتفاقية", "search_documents")]
+    [InlineData("وريني أسعار المورد", "search_documents")]
+    [InlineData("ايه مواعيد التسليم في عقد التوريد؟", "search_documents")]
+    public void Arabic_document_questions_reach_the_document_tool(string question, string expected)
+        => Assert.Equal(expected, AssistantRouter.Choose(question));
+
+    [Theory]
     [InlineData("excess stock and slow moving items", "excess_stock")]
     [InlineData("what should I order because of stockout risk", "stockout_risk")]
     [InlineData("slow moving stock that is also overstock", "excess_stock")]
