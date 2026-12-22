@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Wasel">
+  <rect width="64" height="64" rx="14.08" fill="#ffffff"/>
+  <g transform="translate(-17.591,-19.087) scale(0.31487)">
+    <polygon points="112.50,124.60 170.75,153.70 170.75,229.00 112.50,199.90" fill="#0A9367" stroke="#222A37" stroke-width="6.0" stroke-linejoin="round" stroke-linecap="round"/>
+  <polygon points="170.75,153.70 229.00,124.60 229.00,199.90 170.75,229.00" fill="#FFFFFF" stroke="#222A37" stroke-width="6.0" stroke-linejoin="round" stroke-linecap="round"/>
+  <polygon points="170.75,95.50 229.00,124.60 170.75,153.70 112.50,124.60" fill="#0A9367" stroke="#222A37" stroke-width="6.0" stroke-linejoin="round" stroke-linecap="round"/>
+  <polygon points="170.75,124.60 199.88,110.05 229.00,124.60 199.88,139.15" fill="#047655" stroke="#222A37" stroke-width="6.0" stroke-linejoin="round" stroke-linecap="round"/>
+  <line x1="141.63" y1="139.15" x2="170.75" y2="124.60" stroke="#222A37" stroke-width="6.0" stroke-linecap="round"/>
+  <line x1="201.00" y1="138.00" x2="201.00" y2="159.00" stroke="#222A37" stroke-width="5.4" stroke-linecap="round"/>
+  <polygon points="112.50,124.60 170.75,153.70 156.25,174.10 98.00,145.00" fill="#0A9367" stroke="#222A37" stroke-width="6.0" stroke-linejoin="round" stroke-linecap="round"/>
+  <line x1="123.00" y1="184.00" x2="134.00" y2="190.00" stroke="#222A37" stroke-width="4.0" stroke-linecap="round"/>
+  <line x1="124.00" y1="192.00" x2="130.00" y2="196.00" stroke="#222A37" stroke-width="4.0" stroke-linecap="round"/>
+  <polyline points="183.00,175.00 202.00,196.00 248.00,142.00" fill="none" stroke="#222A37" stroke-width="5.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="83.00" y1="163.00" x2="101.00" y2="163.00" stroke="#222A37" stroke-width="4.0" stroke-linecap="round"/>
+  <line x1="67.00" y1="174.00" x2="102.00" y2="174.00" stroke="#222A37" stroke-width="4.0" stroke-linecap="round"/>
+  <line x1="87.00" y1="185.00" x2="105.00" y2="185.00" stroke="#222A37" stroke-width="4.0" stroke-linecap="round"/>
+  </g>
+</svg>
